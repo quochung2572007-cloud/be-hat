@@ -1,5 +1,5 @@
 // MDX-Net Voc FT uses 7680-point transforms, not a power of two.
-// Split into 15 FFTs of length 512, then combine their bins using the DFT.
+// Pack stereo channels into the real and imaginary parts of one FFT.
 const size=7680, hop=1024, frames=256, bins=3072
 const block=hop*(frames-1), overlap=32*hop, step=block-overlap
 const window=Float32Array.from({length:size},(_,i)=>.5-.5*Math.cos(2*Math.PI*i/size))
@@ -45,11 +45,12 @@ export function transform(real,imag,inverse=false){
 }
 
 async function loadNet(progress){
-  const gpu=Boolean(navigator.gpu && await navigator.gpu.requestAdapter().catch(()=>null))
+  const gpu=await navigator.gpu?.requestAdapter({powerPreference:'high-performance'}).catch(()=>null)
   progress('Đang tải mô hình tách giọng · khoảng '+(gpu?90:75)+' MB')
   const ort=gpu?await import('./ort.webgpu.min.mjs'):await import('./ort.wasm.min.mjs')
   ort.env.wasm.numThreads=self.crossOriginIsolated?Math.min(4,navigator.hardwareConcurrency||1):1
   ort.env.wasm.wasmPaths=new URL('./',import.meta.url).href
+  if(gpu)ort.env.webgpu.adapter=gpu
   const url=new URL('./vocals.onnx',import.meta.url).href
   const create=provider=>ort.InferenceSession.create(url,{executionProviders:[provider],enableMemPattern:false})
   let net,device='CPU'
@@ -63,35 +64,55 @@ async function loadNet(progress){
   return {ort,net,create,device}
 }
 
-export async function separate(channels,progress){
+export async function separate(channels,progress,onPreview){
   let {ort,net,create,device}=await loadNet(progress)
   const length=channels[0].length
   const vocals=channels.map(()=>new Float32Array(length))
   const real=new Float32Array(size),imag=new Float32Array(size)
-  const features=new Float32Array(4*bins*frames)
-  const input=new ort.Tensor('float32',features,[1,4,bins,frames])
-  try{
-    for(let base=-overlap/2;base<length;base+=step){
-      progress('Tách giọng · '+device+' · '+Math.max(0,Math.round(base/44100))+' / '+Math.ceil(length/44100)+' giây')
-      for(let c=0;c<2;c++){
-        const samples=channels[c]
-        for(let f=0;f<frames;f++){
-          const start=f*hop-size/2
-          imag.fill(0)
-          for(let i=0;i<size;i++){
-            const pos=start+i
-            real[i]=pos>=0&&pos<block?(samples[base+pos]||0)*window[i]:0
-          }
-          transform(real,imag)
-          for(let k=3;k<bins;k++){
-            const j=(c*2*bins+k)*frames+f
-            features[j]=real[k]
-            features[j+bins*frames]=imag[k]
-          }
-        }
+  const inputs=Array.from({length:device==='GPU'?2:1},()=>
+    new ort.Tensor('float32',new Float32Array(4*bins*frames),[1,4,bins,frames]))
+  // Each block includes both endpoint frames, so 32 hops share 33 frames.
+  const shared=frames-step/hop
+  const margin=Math.ceil(size/(2*hop))
+  function prepare(base,features,previous){
+    if(previous){
+      for(let row=0;row<4*bins;row++){
+        const offset=row*frames
+        features.set(previous.subarray(offset+frames-shared+margin,offset+frames-margin),offset+margin)
       }
+    }
+    for(let f=0;f<frames;f++){
+      if(previous&&f>=margin&&f<shared-margin)continue
+      const start=f*hop-size/2
+      for(let i=0;i<size;i++){
+        const pos=start+i
+        const w=pos>=0&&pos<block?window[i]:0
+        real[i]=(channels[0][base+pos]||0)*w
+        imag[i]=(channels[1][base+pos]||0)*w
+      }
+      transform(real,imag)
+      for(let k=3;k<bins;k++){
+        const j=k*frames+f,mirror=size-k
+        features[j]=(real[k]+real[mirror])*.5
+        features[j+bins*frames]=(imag[k]-imag[mirror])*.5
+        features[j+2*bins*frames]=(imag[k]+imag[mirror])*.5
+        features[j+3*bins*frames]=(real[mirror]-real[k])*.5
+      }
+    }
+  }
+  try{
+    let input=inputs[0]
+    prepare(-overlap/2,input.data)
+    for(let base=-overlap/2;base<length;base+=step){
+      progress('Tách giọng · '+device+' · '+Math.max(0,Math.round(base/44100))+' / '+Math.round(length/44100)+' giây')
+      const next=inputs.length===1?input:inputs[1-inputs.indexOf(input)]
       let result
-      try{result=await net.run({[net.inputNames[0]]:input})}
+      try{
+        const pending=net.run({[net.inputNames[0]]:input})
+        // Keep the GPU busy while the CPU prepares the next block.
+        if(next!==input&&base+step<length)prepare(base+step,next.data,input.data)
+        result=await pending
+      }
       catch(error){
         if(device==='CPU')throw error
         progress('Chuyển sang xử lý bằng CPU…')
@@ -102,37 +123,41 @@ export async function separate(channels,progress){
       }
       const output=result[net.outputNames[0]]
       const data=output.data
-      for(let c=0;c<2;c++){
-        const samples=vocals[c]
-        for(let f=0;f<frames;f++){
-          const start=f*hop-size/2
-          real.fill(0)
-          imag.fill(0)
-          for(let k=0;k<bins;k++){
-            const j=(c*2*bins+k)*frames+f
-            real[k]=data[j]
-            imag[k]=data[j+bins*frames]
-            if(k){
-              real[size-k]=real[k]
-              imag[size-k]=-imag[k]
-            }
-          }
-          transform(real,imag,true)
-          for(let i=0;i<size;i++){
-            const pos=start+i,index=base+pos
-            if(index<0||index>=length||pos<0||pos>=block)continue
-            let weight=1
-            if(base> -overlap/2&&pos<overlap)weight=Math.sin(Math.PI*pos/(2*overlap))**2
-            if(pos>=step)weight=Math.cos(Math.PI*(pos-step)/(2*overlap))**2
-            samples[index]+=real[i]*window[i]*weight/2.8125
-          }
+      for(let f=0;f<frames;f++){
+        const start=f*hop-size/2
+        real.fill(0)
+        imag.fill(0)
+        real[0]=data[f]
+        imag[0]=data[2*bins*frames+f]
+        for(let k=1;k<bins;k++){
+          const j=k*frames+f
+          const leftReal=data[j],leftImag=data[j+bins*frames]
+          const rightReal=data[j+2*bins*frames],rightImag=data[j+3*bins*frames]
+          real[k]=leftReal-rightImag
+          imag[k]=leftImag+rightReal
+          real[size-k]=leftReal+rightImag
+          imag[size-k]=rightReal-leftImag
+        }
+        transform(real,imag,true)
+        for(let i=0;i<size;i++){
+          const pos=start+i,index=base+pos
+          if(index<0||index>=length||pos<0||pos>=block)continue
+          let weight=1
+          if(base> -overlap/2&&pos<overlap)weight=Math.sin(Math.PI*pos/(2*overlap))**2
+          if(pos>=step)weight=Math.cos(Math.PI*(pos-step)/(2*overlap))**2
+          const gain=window[i]*weight/2.8125
+          vocals[0][index]+=real[i]*gain
+          vocals[1][index]+=imag[i]*gain
         }
       }
       output.dispose()
+      if(base+step<length&&next===input)prepare(base+step,next.data,input.data)
+      input=next
+      if(onPreview&&base===step-overlap/2&&length>25*44100)onPreview(vocals,base+step)
     }
     return vocals
   }finally{
-    input.dispose()
+    for(const tensor of inputs)tensor.dispose()
     await net.release()
   }
 }
