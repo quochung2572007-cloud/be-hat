@@ -97,6 +97,7 @@ function update(){
   $('count').textContent=count+' bè đã chọn'
   $('preview').disabled=$('render').disabled=busy||changingProject||!source||!count
   $('fullMix').disabled=$('render').disabled
+  if(browserMode&&preview)$('fullMix').hidden=Boolean(busy)
   $('nextPart').disabled=Boolean(busy)||changingProject
   $('remove').hidden=!project
   $('file').disabled=$('replaceFile').disabled=$('remove').disabled=changingProject||busy==='upload'
@@ -220,7 +221,7 @@ function run(action,finish,kind='render',existing=null){
   pending=processJob(action,finish,abort.signal,existing)
 }
 async function processJob(action,finish,signal,existing){
-  show('Đang gửi dữ liệu…')
+  show(browserMode?'Đang xử lý trên thiết bị…':'Đang gửi dữ liệu…')
   try{
     if(browserMode){
       const data=await action(signal)
@@ -508,15 +509,21 @@ function render(short){
 function renderInBrowser(config,signal){
   const start=Math.round(config.start*44100),end=Math.round(config.end*44100)
   const channels=[0,1].map(i=>source.buffer.getChannelData(i%source.buffer.numberOfChannels).slice(start,end))
-  const cached=config.separate&&result?.start===config.start&&Math.round(result.duration*44100)===end-start
-    &&tracks.some(t=>t.name==='Nhac-nen')?tracks[0].pcm:null
+  const offset=result?start-Math.round(result.start*44100):0
+  const cached=config.separate&&offset>=0&&tracks.some(t=>t.name==='Nhac-nen')&&
+    offset+end-start<=tracks[0].pcm.length/2?tracks[0].pcm.subarray(2*offset,2*(offset+end-start)):null
   return new Promise((resolve,reject)=>{
     const worker=new Worker('./browser-worker.mjs',{type:'module'})
     const close=()=>worker.terminate()
     signal.addEventListener('abort',()=>{close();reject(signal.reason)},{once:true})
     worker.onerror=()=>{close();reject(new Error('Không thể khởi động bộ xử lý âm thanh. Hãy tải lại trang.'))}
-    worker.onmessage=({data})=>{
+    worker.onmessage=async({data})=>{
       if(data.message)return show(data.message)
+      if(data.preview){
+        try{await loadMix(data.preview,'browser',signal,true)}
+        catch(error){close();reject(error)}
+        return
+      }
       close()
       if(data.error)reject(new Error(data.error))
       else resolve(data.result)
@@ -556,7 +563,7 @@ async function loadMix(data,id,signal,short,settings=tracks){
       pan:old?.pan??0,mute:old?.mute??false,solo:old?.solo??false}
   }
   for(let i=0;i<data.tracks.length;i+=2){
-    show('Nạp track '+(i+1)+'/'+data.tracks.length)
+    if(!browserMode)show('Nạp track '+(i+1)+'/'+data.tracks.length)
     next.push(...await Promise.all(data.tracks.slice(i,i+2).map((item,j)=>load(item,i+j))))
   }
   if(signal?.aborted)return
@@ -578,7 +585,7 @@ $('render').onclick=()=>render(false)
 function display(){
   $('result').hidden=false
   $('title').textContent=preview?'Bản nghe thử':'Bản phối'
-  $('fullMix').hidden=!preview
+  $('fullMix').hidden=!preview||(browserMode&&Boolean(busy))
   $('fullMix').disabled=Boolean(busy)
   const hasHarmony=tracks.some(t=>t.channels===1&&t.peaks.some(p=>p>.0001))
   $('practice').disabled=!hasHarmony
