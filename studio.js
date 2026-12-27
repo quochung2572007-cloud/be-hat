@@ -1,5 +1,6 @@
 const $ = id => document.getElementById(id)
 const hosted = document.body.dataset.hosted==='1'
+const browserMode = document.body.dataset.browser==='1'
 const demo = document.body.dataset.demo==='1'
 const maxBytes = (demo?16:512)*1024**2
 const maxSeconds = demo?20:300
@@ -13,6 +14,11 @@ if(demo){
   document.querySelector('.formats span:last-child').textContent='Tối đa 20 giây · 16 MB âm thanh'
   $('separate').checked=false
   $('separate').closest('label').hidden=true
+}
+if(browserMode){
+  $('drop').querySelector('.hint').textContent='Âm thanh được xử lý ngay trên thiết bị của bạn'
+  $('exports').hidden=true
+  $('separate').closest('label').querySelector('small').textContent='Lần đầu tải 75–90 MB. Tách cả bài có thể mất nhiều phút. Tắt nếu chỉ có giọng hát.'
 }
 const audio = $('player')
 const originalAudio = $('originalAudio')
@@ -34,6 +40,7 @@ let pending, changingProject=false
 let mixTimer, loop=false, renderId, preview=false
 let context, liveNodes=[], anchor=0, cursor=0, clockTimer
 function remember(){
+  if(browserMode)return
   try{
     if(!project){sessionStorage.removeItem('behat');return}
     const saved={project,renderId:result?renderId:null,preview,activeJob:busy==='render'?activeJob:null,
@@ -94,7 +101,7 @@ function update(){
   $('remove').hidden=!project
   $('file').disabled=$('replaceFile').disabled=$('remove').disabled=changingProject||busy==='upload'
   $('summary').textContent=source&&!count?'Chọn ít nhất một bè để bắt đầu.':
-    (source?'':'Chọn tệp để bắt đầu. ')+'Dữ liệu tự xóa sau '+retention+' không hoạt động.'
+    (source?'':'Chọn tệp để bắt đầu. ')+(browserMode?'Dự án sẽ đóng khi bạn tải lại trang.':'Dữ liệu tự xóa sau '+retention+' không hoạt động.')
 }
 $('choices').onchange=update
 for(const id of ['scale','fixed']) $(id).onclick=()=>{
@@ -215,6 +222,14 @@ function run(action,finish,kind='render',existing=null){
 async function processJob(action,finish,signal,existing){
   show('Đang gửi dữ liệu…')
   try{
+    if(browserMode){
+      const data=await action(signal)
+      if(!signal.aborted){
+        await finish(data,'browser',signal)
+        $('progress').hidden=true
+      }
+      return
+    }
     if(existing)activeJob=existing
     else{
       const reply=await action(busy==='upload'?signal:undefined)
@@ -324,7 +339,8 @@ async function deleteSource(){
   originalAudio.pause()
   originalAudio.removeAttribute('src')
   originalAudio.load()
-  await request('/project/'+project,{method:'DELETE'})
+  if(browserMode)URL.revokeObjectURL(source.url)
+  else await request('/project/'+project,{method:'DELETE'})
 }
 $('remove').onclick=()=>remove().catch(e=>show(e.message,true))
 $('whole').onclick=()=>{
@@ -334,7 +350,7 @@ $('whole').onclick=()=>{
 }
 async function extractAudio(file,signal){
   show('Đọc âm thanh từ video…')
-  const media=await import('/mediabunny.mjs')
+  const media=await import('./mediabunny.mjs')
   const input=new media.Input({source:new media.BlobSource(file),formats:[media.MP4,media.QTFF,media.WEBM,media.MATROSKA]})
   try{
     const [track]=await input.getAudioTracks()
@@ -374,6 +390,17 @@ async function sendSource(file,video,signal){
     }
   }
   signal.throwIfAborted()
+  if(browserMode){
+    show('Đọc âm thanh trên thiết bị…')
+    const decoder=new OfflineAudioContext(2,1,44100)
+    let buffer
+    try{buffer=await decoder.decodeAudioData(await body.arrayBuffer())}
+    catch{throw new Error('Trình duyệt không đọc được âm thanh. Hãy thử WAV, MP3 hoặc MP4 có âm thanh AAC.')}
+    signal.throwIfAborted()
+    if(buffer.duration<.5||buffer.duration>300.02)throw new Error('Chọn bản thu từ 0,5 giây đến 5 phút.')
+    const {peaks}=await import('./harmony.mjs')
+    return {name:file.name,duration:buffer.duration,buffer,url:URL.createObjectURL(body),peaks:peaks(buffer.getChannelData(0))}
+  }
   if(hosted&&body.size>maxBytes)throw new Error('Hãy chọn tệp âm thanh dưới '+(demo?16:512)+' MB.')
   const url='/source?name='+encodeURIComponent(file.name)+'&video='+video
   const label=video&&body===file?'Đọc video':'Nạp âm thanh'
@@ -431,7 +458,7 @@ async function upload(file){
 function openSource(data,id){
   source=data
   project=id
-  originalAudio.src='/original/'+id
+  originalAudio.src=browserMode?data.url:'/original/'+id
   $('upload').hidden=true
   $('source').hidden=false
   $('sourceName').textContent=data.name+' · '+clock(data.duration)
@@ -475,8 +502,27 @@ function render(short){
     })}
   pausePlayback()
   originalAudio.pause()
-  run(signal=>request('/render/'+project,{method:'POST',body:JSON.stringify(config),headers:{'Content-Type':'application/json'},signal}),
+  run(signal=>browserMode?renderInBrowser(config,signal):request('/render/'+project,{method:'POST',body:JSON.stringify(config),headers:{'Content-Type':'application/json'},signal}),
     (data,id,signal)=>loadMix(data,id,signal,short))
+}
+function renderInBrowser(config,signal){
+  const start=Math.round(config.start*44100),end=Math.round(config.end*44100)
+  const channels=[0,1].map(i=>source.buffer.getChannelData(i%source.buffer.numberOfChannels).slice(start,end))
+  const cached=config.separate&&result?.start===config.start&&Math.round(result.duration*44100)===end-start
+    &&tracks.some(t=>t.name==='Nhac-nen')?tracks[0].pcm:null
+  return new Promise((resolve,reject)=>{
+    const worker=new Worker('./browser-worker.mjs',{type:'module'})
+    const close=()=>worker.terminate()
+    signal.addEventListener('abort',()=>{close();reject(signal.reason)},{once:true})
+    worker.onerror=()=>{close();reject(new Error('Không thể khởi động bộ xử lý âm thanh. Hãy tải lại trang.'))}
+    worker.onmessage=({data})=>{
+      if(data.message)return show(data.message)
+      close()
+      if(data.error)reject(new Error(data.error))
+      else resolve(data.result)
+    }
+    worker.postMessage({channels,config,cached},channels.map(c=>c.buffer))
+  })
 }
 async function readTrack(id,index,signal,frames){
   if(hosted && audio.canPlayType('audio/ogg; codecs="opus"')){
@@ -503,7 +549,7 @@ async function loadMix(data,id,signal,short,settings=tracks){
   const frames=Math.round(data.duration*44100)
   const load=async(item,i)=>{
     const url='/stem/'+id+'/'+i
-    const {channels,pcm}=await readTrack(id,i,signal,frames)
+    const {channels,pcm}=browserMode?item:await readTrack(id,i,signal,frames)
     if(pcm.length!==frames*channels)throw new Error('Tệp âm thanh tải chưa đủ. Hãy thử lại.')
     const old=settings.find(t=>t.name===item.name)
     return {...item,url,pcm,channels,volume:old?.volume??(item.name==='Nhac-nen'?30:channels===1?65:90),
@@ -558,7 +604,7 @@ function display(){
     line.innerHTML='<div><h3>'+name+'</h3><div class="row"><button>Tắt</button><button>Solo</button></div></div>'+
       '<div class="waveArea"><canvas class="wave"></canvas><i class="cursor" aria-hidden="true"></i></div><div class="controls"><label>Âm<input type="range" min="0" max="120" value="'+t.volume+'"><span></span></label>'+
       '<label>Pan<input type="range" min="-100" max="100" value="'+t.pan+'"><span></span></label></div>'+
-      '<a class="btn" title="Tải WAV" href="'+t.url+'">'+icon+'</a>'
+      (browserMode?'':'<a class="btn" title="Tải WAV" href="'+t.url+'">'+icon+'</a>')
     $('tracks').append(line)
     t.wave=line.querySelector('canvas')
     t.marker=line.querySelector('.cursor')
@@ -978,5 +1024,5 @@ async function resumeProject(){
   }else remember()
 }
 window.addEventListener('pagehide',remember)
-resumeProject()
+if(!browserMode)resumeProject()
 

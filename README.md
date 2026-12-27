@@ -2,6 +2,12 @@
 
 Ứng dụng tạo bè từ bản thu do bạn cung cấp. Chế độ cá nhân lắng nghe trên 127.0.0.1. Để chạy cho nhiều người qua HTTPS, xem [hướng dẫn triển khai](DEPLOY.md). Giao diện chạy trên Edge hoặc Chrome.
 
+## Chạy trong trình duyệt
+
+Bản tĩnh xử lý bản thu trên thiết bị, tối đa 5 phút. Bật tách giọng để dùng MDX-Net Voc FT qua ONNX Runtime Web. Trình duyệt tải mô hình khi cần, ưu tiên WebGPU nếu có và dùng WebAssembly trên CPU khi cần. Dự án nằm trong bộ nhớ của tab, nên tải lại trang sẽ đóng dự án. Có thể nghe và chỉnh từng track ngay trên web.
+
+Dùng `python build_browser.py dist` để tạo thư mục tĩnh. Phục vụ thư mục đó qua HTTPS hoặc localhost với MIME `text/javascript` cho MJS và `application/wasm` cho WASM. Chỉ cần máy chủ tệp tĩnh.
+
 ## Chạy trên Windows
 
 1. Giải nén toàn bộ thư mục. Cài Python 3.13 64-bit và thêm Python vào PATH nếu máy chưa có.
