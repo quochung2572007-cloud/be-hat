@@ -130,7 +130,11 @@ export async function fastSeparate(channels,progress,onPreview){
           const j=frame*bins+k
           const before=frame?mask[j-bins]:mask[j]
           const after=frame+1<count?mask[j+bins]:mask[j]
-          const gain=.6*mask[j]+.2*(before+after)
+          const estimate=.6*mask[j]+.2*(before+after)
+          // Use a gentler magnitude mask in the vocal band so weak syllables
+          // survive separation. Keep the stronger bass rejection.
+          const blend=Math.min(1,Math.max(0,(k*44100/size-105)/100))
+          const gain=estimate+blend*(Math.sqrt(estimate)-estimate)
           const a=spectrum[j]*gain,b=spectrum[j+plane]*gain
           const c=spectrum[j+plane*2]*gain,d=spectrum[j+plane*3]*gain
           real[k]=a-d
