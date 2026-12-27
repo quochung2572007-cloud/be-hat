@@ -42,7 +42,8 @@ def build(destination):
                  'harmony.mjs', 'separate.mjs', 'fast.mjs', 'vocals.onnx'):
         shutil.copyfile(ROOT / name, destination / name)
     page = (ROOT / 'index.html').read_text(encoding='utf-8')
-    page = page.replace('<body>', '<body data-browser="1">').replace('src="/studio.js"', 'src="./studio.js"')
+    version = hashlib.sha256((ROOT / 'studio.js').read_bytes()).hexdigest()[:12]
+    page = page.replace('<body>', '<body data-browser="1">').replace('src="/studio.js"', f'src="./studio.js?v={version}"')
     (destination / 'index.html').write_text(page, encoding='utf-8')
     (destination / '.nojekyll').touch()
     with urlopen(ORT, timeout=90) as response:

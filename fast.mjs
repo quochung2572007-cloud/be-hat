@@ -1,4 +1,4 @@
-import {runtime} from './separate.mjs'
+import {runtime} from './separate.mjs?v=2'
 
 // Spleeter 2-stem models use 512 frames of stereo magnitudes below 11 kHz.
 const size=4096,hop=1024,bins=1024,frames=512
@@ -57,9 +57,11 @@ async function predict(models,input){
       outputs.push(result[model.outputNames[0]])
     }
     const vocals=outputs[0].data,music=outputs[1].data
-    const mask=new Float32Array(plane*2)
-    for(let i=0;i<mask.length;i++){
-      const v=vocals[i]**2,m=music[i]**2
+    // A shared stereo mask keeps the voice centered when the two estimates differ.
+    const mask=new Float32Array(plane)
+    for(let i=0;i<plane;i++){
+      const v=vocals[i]**2+vocals[i+plane]**2
+      const m=music[i]**2+music[i+plane]**2
       mask[i]=v/(v+m+1e-10)
     }
     return mask
@@ -126,8 +128,11 @@ export async function fastSeparate(channels,progress,onPreview){
         imag.fill(0)
         for(let k=0;k<bins;k++){
           const j=frame*bins+k
-          const a=spectrum[j]*mask[j],b=spectrum[j+plane]*mask[j]
-          const c=spectrum[j+plane*2]*mask[j+plane],d=spectrum[j+plane*3]*mask[j+plane]
+          const before=frame?mask[j-bins]:mask[j]
+          const after=frame+1<count?mask[j+bins]:mask[j]
+          const gain=.6*mask[j]+.2*(before+after)
+          const a=spectrum[j]*gain,b=spectrum[j+plane]*gain
+          const c=spectrum[j+plane*2]*gain,d=spectrum[j+plane*3]*gain
           real[k]=a-d
           imag[k]=b+c
           if(k){
@@ -147,7 +152,7 @@ export async function fastSeparate(channels,progress,onPreview){
           vocals[1][index]+=imag[i]*gain
         }
       }
-      if(start===0&&length>25*44100)onPreview(vocals,10*44100)
+      if(onPreview&&start===0&&length>25*44100)onPreview(vocals,10*44100)
     }
     return vocals
   }finally{

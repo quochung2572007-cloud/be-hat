@@ -406,8 +406,15 @@ async function sendSource(file,video,signal){
     catch{throw new Error('Trình duyệt không đọc được âm thanh. Hãy thử WAV, MP3 hoặc MP4 có âm thanh AAC.')}
     signal.throwIfAborted()
     if(buffer.duration<.5||buffer.duration>300.02)throw new Error('Chọn bản thu từ 0,5 giây đến 5 phút.')
-    const {peaks}=await import('./harmony.mjs')
-    return {name:file.name,duration:buffer.duration,buffer,url:URL.createObjectURL(body),peaks:peaks(buffer.getChannelData(0))}
+    const peaks=new Float32Array(Math.ceil(buffer.length/882))
+    for(let c=0;c<buffer.numberOfChannels;c++){
+      const samples=buffer.getChannelData(c)
+      for(let i=0;i<samples.length;i++){
+        const index=Math.floor(i/882)
+        peaks[index]=Math.max(peaks[index],Math.abs(samples[i]))
+      }
+    }
+    return {name:file.name,duration:buffer.duration,buffer,url:URL.createObjectURL(body),peaks}
   }
   if(hosted&&body.size>maxBytes)throw new Error('Hãy chọn tệp âm thanh dưới '+(demo?16:512)+' MB.')
   const url='/source?name='+encodeURIComponent(file.name)+'&video='+video
@@ -521,7 +528,7 @@ function renderInBrowser(config,signal){
   const cached=config.separate&&result?.fast===config.fast&&offset>=0&&tracks.some(t=>t.name==='Nhac-nen')&&
     offset+end-start<=tracks[0].pcm.length/2?tracks[0].pcm.subarray(2*offset,2*(offset+end-start)):null
   return new Promise((resolve,reject)=>{
-    const worker=new Worker('./browser-worker.mjs',{type:'module'})
+    const worker=new Worker('./browser-worker.mjs?v=2',{type:'module'})
     const close=()=>worker.terminate()
     signal.addEventListener('abort',()=>{close();reject(signal.reason)},{once:true})
     worker.onerror=()=>{close();reject(new Error('Không thể khởi động bộ xử lý âm thanh. Hãy tải lại trang.'))}
@@ -534,7 +541,8 @@ function renderInBrowser(config,signal){
       }
       close()
       if(data.error)reject(new Error(data.error))
-      else resolve(data.result)
+      else if(data.result?.tracks&&Number.isFinite(data.result.duration))resolve(data.result)
+      else reject(new Error('Bộ xử lý chưa trả về bản phối. Hãy bấm Thử lại.'))
     }
     worker.postMessage({channels,config,cached},channels.map(c=>c.buffer))
   })

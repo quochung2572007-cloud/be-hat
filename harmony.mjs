@@ -57,6 +57,22 @@ function pitch(mono,progress){
     const center=neighbors[Math.floor(neighbors.length/2)]
     if(!midi[i]||Math.abs(Math.abs(midi[i]-center)-12)<1.5)smoothed[i]=center
   }
+  // Bridge brief tracking losses inside a note, leaving breaths and rests silent.
+  for(let i=1;i<count;i++){
+    if(smoothed[i])continue
+    const start=i
+    while(i<count&&!smoothed[i])i++
+    if(i===count||i-start>8||!smoothed[start-1]||Math.abs(smoothed[i]-smoothed[start-1])>2.5)continue
+    const floor=Math.max(.001,Math.min(rms[start-1],rms[i])*.12)
+    if(rms.subarray(start,i).some(value=>value<floor))continue
+    for(let j=start;j<i;j++)smoothed[j]=smoothed[start-1]+(smoothed[i]-smoothed[start-1])*(j-start+1)/(i-start+1)
+  }
+  // Remove isolated pitch spikes without flattening sustained vibrato.
+  for(let i=1;i<count-1;i++){
+    if(!smoothed[i-1]||!smoothed[i]||!smoothed[i+1])continue
+    const midpoint=(smoothed[i-1]+smoothed[i+1])*.5
+    if(Math.abs(smoothed[i-1]-smoothed[i+1])<1.5&&Math.abs(smoothed[i]-midpoint)>1.5)smoothed[i]=midpoint
+  }
   return {midi:smoothed,rms}
 }
 
@@ -132,9 +148,14 @@ function synthesize(mono,midi,shifts){
       ratio=0
       continue
     }
-    const period=rate/(440*2**((midi[frame]-69)/12))
+    const fraction=center/hop-frame
+    const next=Math.min(frame+1,midi.length-1)
+    const note=shifts[next]&&Math.abs(midi[next]-midi[frame])<2?
+      midi[frame]+fraction*(midi[next]-midi[frame]):midi[frame]
+    const period=rate/(440*2**((note-69)/12))
     if(!ratio||Math.abs(anchor-center)>period*3)anchor=center
-    ratio=ratio?ratio+.25*(shifts[frame]-ratio):shifts[frame]
+    const target=shifts[next]?shifts[frame]+fraction*(shifts[next]-shifts[frame]):shifts[frame]
+    ratio=ratio?ratio+(target-ratio)*Math.min(1,period/(ratio*rate*.022)):target
     while(anchor<center-period/2)anchor+=period
     const to=Math.round(center)
     const radius=Math.ceil(period/ratio)
@@ -148,7 +169,47 @@ function synthesize(mono,midi,shifts){
     }
     center+=period/ratio
   }
-  for(let i=0;i<output.length;i++)output[i]/=Math.max(.85,weights[i])
+  // Smooth the level across short gaps, then taper the ends of voiced phrases.
+  const levels=new Float32Array(midi.length)
+  for(let i=0;i<output.length;i++){
+    output[i]/=Math.max(.85,weights[i])
+    levels[Math.floor(i/hop)]+=output[i]**2/hop
+  }
+  const gains=new Float32Array(levels.length)
+  for(let f=0;f<levels.length;f++){
+    if(!shifts[f])continue
+    let energy=0,count=0
+    for(let j=Math.max(0,f-3);j<=Math.min(levels.length-1,f+3);j++){
+      if(shifts[j]){
+        energy+=levels[j]
+        count++
+      }
+    }
+    const gain=Math.sqrt(energy/count/(levels[f]+1e-9))
+    gains[f]=Math.min(1.48,Math.max(.86,gain**.72))
+  }
+  // Limit gain changes across individual pulses and avoid boosting a single noise spike.
+  const smooth=gains.slice()
+  for(let f=1;f<gains.length-1;f++){
+    if(gains[f-1]&&gains[f]&&gains[f+1])smooth[f]=.1*gains[f-1]+.8*gains[f]+.1*gains[f+1]
+  }
+  for(let i=0;i<output.length;i++){
+    const at=Math.max(0,i/hop-.5),frame=Math.floor(at)
+    const next=smooth[frame]&&smooth[frame+1]||smooth[frame]
+    output[i]*=smooth[frame]+(at-frame)*(next-smooth[frame])
+  }
+  for(let f=0;f<shifts.length;f++){
+    if(!shifts[f])continue
+    const start=f*hop
+    while(f<shifts.length&&shifts[f])f++
+    const end=Math.min(output.length,f*hop)
+    const fade=Math.min(2*hop,Math.floor((end-start)/2))
+    for(let i=0;i<fade;i++){
+      const gain=.5-.5*Math.cos(Math.PI*i/fade)
+      output[start+i]*=gain
+      output[end-1-i]*=gain
+    }
+  }
   return output
 }
 
