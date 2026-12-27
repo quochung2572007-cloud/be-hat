@@ -27,13 +27,14 @@ import web
 ROOT = Path(__file__).parent
 CACHE = Path(os.getenv('BEHAT_CACHE', Path(tempfile.gettempdir()) / ('BeHat-web' if web.PUBLIC else 'BeHat-local')))
 CACHE.mkdir(exist_ok=True)
-MAX_BYTES = 2 * 1024**3
-MAX_AUDIO_BYTES = 512 * 1024**2
+DEMO = os.getenv('BEHAT_DEMO') == '1'
+MAX_AUDIO_BYTES = (16 if DEMO else 512) * 1024**2
+MAX_BYTES = MAX_AUDIO_BYTES if DEMO else 2 * 1024**3
 TTL = max(60, int(os.getenv('BEHAT_TTL_SECONDS', '3600')))
 jobs = {}
 WORKERS = max(1, min(4, int(os.getenv('BEHAT_WORKERS', '2' if web.PUBLIC else '1'))))
 pool = ThreadPoolExecutor(max_workers=WORKERS)
-imports = ThreadPoolExecutor(max_workers=2)
+imports = pool if DEMO else ThreadPoolExecutor(max_workers=2)
 MAX_ACTIVE = 12 if web.PUBLIC else 4
 ACTIVE = ('uploading', 'queued', 'running')
 analysis_cache = OrderedDict()
@@ -175,6 +176,8 @@ def cached_analysis(source, key):
 
 
 def keep_analysis(source, key, prepared):
+    if DEMO:
+        return
     with analysis_lock:
         if source.cancel:
             return
@@ -226,7 +229,7 @@ async def access(request, call_next):
 
 @app.get('/health')
 def health():
-    if not audio.MODEL.is_file():
+    if not DEMO and not audio.MODEL.is_file():
         raise HTTPException(503, 'Thiếu mô hình.')
     return {'status': 'ok'}
 
@@ -235,7 +238,7 @@ def health():
 def index():
     page = (ROOT / 'index.html').read_text(encoding='utf-8')
     if web.PUBLIC:
-        page = page.replace('<body>', f'<body data-hosted="1" data-ttl="{TTL}">')
+        page = page.replace('<body>', f'<body data-hosted="1" data-ttl="{TTL}" data-demo="{int(DEMO)}">')
     return HTMLResponse(page)
 
 
@@ -256,6 +259,8 @@ async def upload(request: Request, name: str, video: bool = False):
     limit = MAX_BYTES if video or Path(name).suffix.lower() in ('.mov', '.mp4', '.webm') else MAX_AUDIO_BYTES
     if web.PUBLIC:
         limit = MAX_AUDIO_BYTES
+    if DEMO and int(request.headers.get('content-length', 0)) > limit:
+        raise HTTPException(413, 'Bản dùng thử nhận tối đa 16 MB mỗi tệp.')
     if int(request.headers.get('content-length', 0)) > limit:
         raise HTTPException(413, 'Dung lượng gửi đến máy chủ vượt quá 512 MB.' if web.PUBLIC else 'Tệp vượt giới hạn 2 GB cho video hoặc 512 MB cho âm thanh.')
     if sum(j.state in ACTIVE for j in list(jobs.values())) >= MAX_ACTIVE:
@@ -275,7 +280,7 @@ async def upload(request: Request, name: str, video: bool = False):
         with path.open('wb') as file:
             async for block in request.stream():
                 if file.tell()+len(block) > limit:
-                    raise HTTPException(413, 'Tệp vượt giới hạn 2 GB cho video hoặc 512 MB cho âm thanh.')
+                    raise HTTPException(413, 'Tệp vượt giới hạn 16 MB.' if DEMO else 'Tệp vượt giới hạn 2 GB cho video hoặc 512 MB cho âm thanh.')
                 file.write(block)
     except BaseException:
         jobs.pop(job.id, None)
@@ -297,6 +302,8 @@ async def upload(request: Request, name: str, video: bool = False):
 
 @app.post('/render/{token}')
 async def render(token: str, config: Config):
+    if DEMO and config.separate:
+        raise HTTPException(422, 'Bản dùng thử dành cho giọng hát không có nhạc đệm.')
     source = get(token, True)
     if source.project != token or config.end > source.result['duration']+.00001 or config.end-config.start < .49:
         raise HTTPException(422, 'Chọn đoạn dài ít nhất 0,5 giây trong bản thu.')
@@ -473,7 +480,7 @@ async def mp3(token: str, request: Request):
         raise HTTPException(422, 'Cần bản mix WAV.')
     data = bytearray()
     async for block in request.stream():
-        if len(data)+len(block) > 54_000_000:
+        if len(data)+len(block) > (4_000_000 if DEMO else 54_000_000):
             raise HTTPException(413, 'Bản mix quá lớn.')
         data.extend(block)
     if len(data) < 44 or data[:4] != b'RIFF' or (len(data)-44)%4:

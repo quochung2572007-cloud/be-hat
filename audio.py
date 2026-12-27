@@ -10,7 +10,8 @@ from scipy import fft, ndimage, signal
 from scipy.io import wavfile
 
 SR = 44100
-LIMIT = 300
+LIMIT = 20 if os.getenv('BEHAT_DEMO') == '1' else 300
+TIME_ERROR = 'Thời lượng vượt quá 20 giây.' if LIMIT == 20 else 'Thời lượng vượt quá 5 phút.'
 HOP = 441
 NAMES = 'C C# D Eb E F F# G Ab A Bb B'.split()
 SCALES = ([0, 2, 4, 5, 7, 9, 11], [0, 2, 3, 5, 7, 8, 10])
@@ -26,14 +27,14 @@ def decode(path, check):
             raise ValueError('File không có luồng âm thanh.')
         stream = source.streams.audio[0]
         if stream.duration and stream.duration * stream.time_base > LIMIT:
-            raise ValueError('Thời lượng vượt quá 5 phút.')
+            raise ValueError(TIME_ERROR)
         converter = av.AudioResampler(format='fltp', layout='stereo', rate=SR)
         for frame in source.decode(stream):
             check()
             for block in converter.resample(frame):
                 length += block.samples
                 if length > LIMIT * SR:
-                    raise ValueError('Thời lượng vượt quá 5 phút.')
+                    raise ValueError(TIME_ERROR)
                 blocks.append(block.to_ndarray())
         blocks.extend(f.to_ndarray() for f in converter.resample(None))
     if not blocks or length < SR // 2:

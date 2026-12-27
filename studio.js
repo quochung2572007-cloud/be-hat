@@ -1,9 +1,18 @@
 const $ = id => document.getElementById(id)
 const hosted = document.body.dataset.hosted==='1'
+const demo = document.body.dataset.demo==='1'
+const maxBytes = (demo?16:512)*1024**2
+const maxSeconds = demo?20:300
 const retention = hosted?Math.ceil(+document.body.dataset.ttl/60)+' phút':'1 giờ'
 if(hosted){
   document.querySelector('.live').textContent='Xử lý trên máy chủ'
   $('drop').querySelector('.hint').textContent='Tệp được gửi đến máy chủ để tạo bè'
+}
+if(demo){
+  $('drop').querySelector('.hint').textContent='Bản dùng thử · Chọn đoạn hát không có nhạc đệm'
+  document.querySelector('.formats span:last-child').textContent='Tối đa 20 giây · 16 MB âm thanh'
+  $('separate').checked=false
+  $('separate').closest('label').hidden=true
 }
 const audio = $('player')
 const originalAudio = $('originalAudio')
@@ -334,7 +343,7 @@ async function extractAudio(file,signal){
     const format=codec==='aac'?new media.Mp4OutputFormat():new media.MkvOutputFormat()
     if(!format.getSupportedCodecs().includes(codec))return file
     const duration=await track.getDurationFromMetadata()
-    if(duration>300.02)throw new Error('Âm thanh dài hơn 5 phút. Hãy cắt đoạn ngắn hơn.')
+    if(duration>maxSeconds+.02)throw new Error('Âm thanh dài hơn '+(demo?'20 giây':'5 phút')+'. Hãy cắt đoạn ngắn hơn.')
     const target=new media.BufferTarget()
     const output=new media.Output({format,target})
     const source=new media.EncodedAudioPacketSource(codec)
@@ -345,7 +354,7 @@ async function extractAudio(file,signal){
     for await(const packet of new media.EncodedPacketSink(track).packets()){
       signal.throwIfAborted()
       bytes+=packet.byteLength
-      if(bytes>512*1024**2||packet.timestamp>300.02)return file
+      if(bytes>maxBytes||packet.timestamp>maxSeconds+.02)return file
       if(packet.timestamp-last>=1){
         last=packet.timestamp
         show('Đọc âm thanh · '+clock(last)+(duration?' / '+clock(duration):''))
@@ -365,7 +374,7 @@ async function sendSource(file,video,signal){
     }
   }
   signal.throwIfAborted()
-  if(hosted&&body.size>512*1024**2)throw new Error('Không tách được âm thanh trong trình duyệt. Hãy chọn tệp âm thanh dưới 512 MB.')
+  if(hosted&&body.size>maxBytes)throw new Error('Hãy chọn tệp âm thanh dưới '+(demo?16:512)+' MB.')
   const url='/source?name='+encodeURIComponent(file.name)+'&video='+video
   const label=video&&body===file?'Đọc video':'Nạp âm thanh'
   return new Promise((resolve,reject)=>{
@@ -395,7 +404,7 @@ async function sendSource(file,video,signal){
 async function upload(file){
   if(!file||changingProject||busy==='upload')return
   const video=/\.(mp4|mov|webm)$/i.test(file.name)||file.type.startsWith('video/')
-  const error=file.size>(video?2048:512)*1024**2?'Tệp vượt giới hạn 2 GB cho video hoặc 512 MB cho âm thanh.':
+  const error=file.size>(video?2048*1024**2:maxBytes)?(demo?'Tệp vượt giới hạn 2 GB cho video hoặc 16 MB cho âm thanh.':'Tệp vượt giới hạn 2 GB cho video hoặc 512 MB cho âm thanh.'):
     !/\.(wav|mp3|m4a|flac|ogg|mp4|mov|webm)$/i.test(file.name)&&!/^((audio|video)\/)/.test(file.type)?'Chọn tệp âm thanh hoặc video thuộc định dạng được hỗ trợ.':''
   if(error){
     if(busy)alert(error)
@@ -415,7 +424,7 @@ async function upload(file){
     clearResult()
     edits=[]
     $('key').value='-1'
-    $('separate').checked=true
+    $('separate').checked=!demo
     openSource(data,id)
   },'upload')
 }
@@ -459,7 +468,7 @@ function render(short){
   retry=null
   if(start<0||end-start<.49||+$('to').value>source.duration+.005)return show('Chọn đoạn dài ít nhất 0,5 giây trong bản thu.',true)
   shortRequest=short
-  const config={start,end:short?Math.min(end,start+10):end,separate:$('separate').checked,key:+$('key').value,edits,
+  const config={start,end:short?Math.min(end,start+10):end,separate:!demo&&$('separate').checked,key:+$('key').value,edits,
     tracks:voices.filter(v=>v.querySelector('input').checked).map(v=>{
       const [shift,low,high]=$('controls-'+v.dataset.id).querySelectorAll('select')
       return {id:v.dataset.id,mode,shift:+shift.value,low:+low.value,high:+high.value}
