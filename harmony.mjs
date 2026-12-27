@@ -18,6 +18,7 @@ function pitch(mono,progress){
   for(let i=0;i<mono.length;i+=3)signal[400+i/3]=(mono[i]+(mono[i+1]||0)+(mono[i+2]||0))/3
   const count=Math.ceil(mono.length/hop)
   const midi=new Float32Array(count),rms=new Float32Array(count)
+  const candidates=[]
   const difference=new Float32Array(202)
   let maximum=0
   for(let f=0;f<count;f++){
@@ -27,8 +28,10 @@ function pitch(mono,progress){
     for(let i=0;i<400;i++)energy+=signal[start+i]**2
     rms[f]=Math.sqrt(energy/400)
     maximum=Math.max(maximum,rms[f])
+    const choices=[]
+    candidates.push(choices)
     if(rms[f]<.001)continue
-    let sum=0,best=1,lag=0
+    let sum=0
     for(let d=1;d<=200;d++){
       let value=0
       for(let i=start;i<start+400;i++){
@@ -38,18 +41,40 @@ function pitch(mono,progress){
       sum+=value
       difference[d]=value*d/(sum+1e-12)
       if(d<19||difference[d-1]>difference[d]||difference[d-1]>difference[d-2])continue
-      if(difference[d-1]<best){
-        lag=d-1
-        best=difference[lag]
-      }
-      if(best<.16)break
+      const lag=d-1,best=difference[lag]
+      if(best>.4)continue
+      const left=difference[lag-1],right=difference[lag+1]
+      const period=lag+.5*(left-right)/Math.max(.00001,left+right-2*best)
+      const note=69+12*Math.log2(14700/(440*period))
+      choices.push({note,cost:best+.012*Math.log2(period/18)})
     }
-    if(best>.32)continue
-    const left=difference[lag-1],right=difference[lag+1]
-    const period=lag+.5*(left-right)/Math.max(.00001,left+right-2*best)
-    midi[f]=69+12*Math.log2(14700/(440*period))
   }
-  for(let i=0;i<count;i++)if(rms[i]<maximum*.011)midi[i]=0
+  // Follow a pitch path across the phrase instead of selecting a new octave
+  // independently at every frame. Silence can still break the path.
+  for(let f=0;f<count;f++){
+    const options=candidates[f]
+    if(rms[f]<maximum*.011)options.length=0
+    options.push({note:0,cost:.32})
+    for(const current of options){
+      if(!f)continue
+      let best=Infinity
+      for(const previous of candidates[f-1]){
+        const distance=Math.abs(current.note-previous.note)
+        const penalty=!current.note||!previous.note?(distance ? .12 : 0):Math.min(.55,distance*.045)
+        const cost=previous.cost+penalty
+        if(cost<best){
+          best=cost
+          current.parent=previous
+        }
+      }
+      current.cost+=best
+    }
+  }
+  let choice=candidates[count-1].reduce((a,b)=>a.cost<b.cost?a:b)
+  for(let f=count-1;f>=0;f--){
+    midi[f]=choice.note
+    choice=choice.parent
+  }
   const smoothed=midi.slice()
   for(let i=2;i<count-2;i++){
     const neighbors=Array.from(midi.subarray(i-2,i+3)).filter(Boolean).sort((a,b)=>a-b)
@@ -163,10 +188,35 @@ function consonants(mono,midi,shifts,backing){
         music+=backing[i]**2
       }
       // Attenuate low-level leakage during breaks in a backed recording.
-      gain[f]*=Math.min(1,Math.sqrt(voice/(music+1e-9))*9)
+      const ratio=Math.sqrt(voice/(music+1e-9))
+      gain[f]*=Math.min(1,ratio*16)
     }
   }
   return gain
+}
+
+// Keep successive pulses phase-aligned, following the actual waveform through
+// vibrato and slides. The 10 ms pitch estimate alone cannot locate each pulse.
+function nextPulse(mono,anchor,period){
+  const predicted=Math.round(anchor+period)
+  const radius=Math.round(period*.16)
+  const width=Math.round(period*.45)
+  if(anchor<width||predicted+radius+width>=mono.length)return predicted
+  let best=-Infinity,position=predicted
+  for(let offset=-radius;offset<=radius;offset+=2){
+    let dot=0,energy=0
+    for(let i=-width;i<=width;i+=3){
+      const value=mono[predicted+offset+i]
+      dot+=mono[anchor+i]*value
+      energy+=value*value
+    }
+    const score=dot/Math.sqrt(energy+1e-9)
+    if(score>best){
+      best=score
+      position=predicted+offset
+    }
+  }
+  return position
 }
 
 // Match each output pulse to the nearest input pulse, preserving phrase length.
@@ -185,14 +235,17 @@ function synthesize(mono,midi,shifts,backing){
     const note=shifts[next]&&Math.abs(midi[next]-midi[frame])<2?
       midi[frame]+fraction*(midi[next]-midi[frame]):midi[frame]
     const period=rate/(440*2**((note-69)/12))
-    if(!ratio||Math.abs(anchor-center)>period*3)anchor=center
+    if(!ratio||Math.abs(anchor-center)>period*3)anchor=Math.round(center)
     const target=shifts[next]?shifts[frame]+fraction*(shifts[next]-shifts[frame]):shifts[frame]
     ratio=ratio?ratio+(target-ratio)*Math.min(1,period/(ratio*rate*.022)):target
-    while(anchor<center-period/2)anchor+=period
+    while(anchor<center-period/2)anchor=nextPulse(mono,anchor,period)
     const to=Math.round(center)
-    const radius=Math.ceil(period/ratio)
+    // Preserve the original vowel resonances. For wide shifts, resample
+    // partway to avoid cancelling the fundamental on an octave jump.
+    const stretch=ratio>1.65||ratio<.65?ratio:1
+    const radius=Math.ceil(period/Math.min(stretch,ratio))
     for(let i=-radius;i<=radius;i++){
-      const source=anchor+i*ratio
+      const source=anchor+i*stretch
       const point=Math.floor(source)
       if(to+i<0||to+i>=mono.length||point<0||point+1>=mono.length)continue
       const w=.5+.5*Math.cos(Math.PI*i/radius)
@@ -201,24 +254,28 @@ function synthesize(mono,midi,shifts,backing){
     }
     center+=period/ratio
   }
-  // Smooth the level across short gaps, then taper the ends of voiced phrases.
-  const levels=new Float32Array(midi.length)
+  // Match the energy of each vowel to the original. A higher harmony uses
+  // fewer source cycles, so it can otherwise lose volume on sustained notes.
+  const levels=new Float32Array(midi.length),reference=new Float32Array(midi.length)
   for(let i=0;i<output.length;i++){
     output[i]/=Math.max(.85,weights[i])
     levels[Math.floor(i/hop)]+=output[i]**2/hop
+    reference[Math.floor(i/hop)]+=mono[i]**2/hop
   }
   const gains=new Float32Array(levels.length)
   for(let f=0;f<levels.length;f++){
     if(!shifts[f])continue
-    let energy=0,count=0
+    let energy=0,original=0,count=0
     for(let j=Math.max(0,f-3);j<=Math.min(levels.length-1,f+3);j++){
       if(shifts[j]){
         energy+=levels[j]
+        original+=reference[j]
         count++
       }
     }
-    const gain=Math.sqrt(energy/count/(levels[f]+1e-9))
-    gains[f]=Math.min(1.48,Math.max(.86,gain**.72))
+    const gain=Math.sqrt((original+1e-8)/(energy+1e-8))
+    const smooth=Math.sqrt(energy/count/(levels[f]+1e-9))
+    gains[f]=Math.min(1.8,Math.max(.74,gain**.7*smooth**.4))
   }
   // Limit gain changes across individual pulses and avoid boosting a single noise spike.
   const smooth=gains.slice()
@@ -231,6 +288,17 @@ function synthesize(mono,midi,shifts,backing){
     output[i]*=smooth[frame]+(at-frame)*(next-smooth[frame])
   }
   const unpitched=consonants(mono,midi,shifts,backing)
+  // A weak syllable between two strong vowels needs extra support. Limit
+  // the lift to the separated voice so backing instruments stay out of the mix.
+  for(let f=0;f<unpitched.length;f++){
+    if(!unpitched[f])continue
+    let nearby=0
+    for(let j=Math.max(0,f-12);j<=Math.min(shifts.length-1,f+12);j++){
+      if(shifts[j])nearby=Math.max(nearby,reference[j])
+    }
+    const lift=Math.sqrt(nearby/(reference[f]+1e-8))
+    unpitched[f]*=Math.max(1,Math.min(1.65,lift**.42))
+  }
   for(let f=0;f<shifts.length;f++){
     if(!shifts[f])continue
     const first=f
