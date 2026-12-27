@@ -44,13 +44,18 @@ export function transform(real,imag,inverse=false){
   }
 }
 
-async function loadNet(progress){
+export async function runtime(progress,fast=false){
   const gpu=await navigator.gpu?.requestAdapter({powerPreference:'high-performance'}).catch(()=>null)
-  progress('Đang tải mô hình tách giọng · khoảng '+(gpu?90:75)+' MB')
+  progress('Đang tải mô hình tách giọng · khoảng '+(fast?(gpu?60:50):(gpu?90:75))+' MB')
   const ort=gpu?await import('./ort.webgpu.min.mjs'):await import('./ort.wasm.min.mjs')
   ort.env.wasm.numThreads=self.crossOriginIsolated?Math.min(4,navigator.hardwareConcurrency||1):1
   ort.env.wasm.wasmPaths=new URL('./',import.meta.url).href
   if(gpu)ort.env.webgpu.adapter=gpu
+  return {ort,gpu}
+}
+
+async function loadNet(progress){
+  const {ort,gpu}=await runtime(progress)
   const url=new URL('./vocals.onnx',import.meta.url).href
   const create=provider=>ort.InferenceSession.create(url,{executionProviders:[provider],enableMemPattern:false})
   let net,device='CPU'
