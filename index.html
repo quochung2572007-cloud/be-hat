@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bè Hát · Phòng thu</title>
+<link rel="icon" href="data:,">
+<style>
+:root{color-scheme:dark;--bg:#101115;--panel:#1b1c22;--edge:#32333c;--dim:#a3a5b2;--mint:#85efc6;--purple:#bba1fa;--coral:#ffad94}
+*{box-sizing:border-box}
+body{margin:0;color:#f6f6fa;background:var(--bg);font:14px/1.5 "Segoe UI",Arial,sans-serif}
+header{background:#15161b;border-bottom:1px solid var(--edge)}
+header>div,main{max-width:1150px;margin:auto;padding:0 28px}
+header>div,.row,.brand,.buttons,.transport,.slot,.toggle,.actions{display:flex;align-items:center;gap:12px}
+header>div{height:76px;justify-content:space-between}
+.brand{font-size:23px;font-weight:750;letter-spacing:-.8px}
+.logo{display:flex;height:36px;align-items:center;gap:3px}
+.logo i{width:4px;background:var(--mint);height:var(--h);border-radius:8px}
+.live{color:var(--dim);font-size:13px;display:flex;align-items:center;gap:8px}
+.live:before{content:"";border-radius:100%;width:7px;height:7px;background:var(--mint)}
+main{padding-top:30px;padding-bottom:60px}
+h1,h2,h3,p{margin:0}
+h1{font-size:28px;letter-spacing:-1px}
+h2{font-size:18px;letter-spacing:-.3px}
+h3{font-size:14px}
+small,.hint{color:var(--dim);font-size:13px}
+section{border:1px solid var(--edge);background:var(--panel);border-radius:16px;padding:23px;min-width:0}
+.between{justify-content:space-between}
+.grid{display:grid;grid-template-columns:1.6fr 1fr;gap:20px;margin-top:20px;align-items:start}
+button,select,input[type=number],a.btn{font:inherit;color:inherit;border:1px solid #41424e;background:#25262e;border-radius:9px;padding:9px 14px;cursor:pointer;text-decoration:none}
+button,a.btn{font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:8px}
+button:hover,a.btn:hover{background:#343640}
+button:disabled{opacity:.42;cursor:default}
+.primary,.primary:hover{background:var(--mint);color:#12251d;border-color:transparent}
+.primary:hover{filter:brightness(1.08)}
+.ghost{border:0;background:transparent;color:var(--dim)}
+svg{width:18px;height:18px;stroke:currentColor;stroke-width:1.8;fill:none;stroke-linecap:round;stroke-linejoin:round}
+[hidden]{display:none!important}
+#drop{border-radius:13px;position:relative;overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:220px;background:#171b1f;border:1px dashed #4d635d;cursor:pointer;text-align:center;padding:24px 12px;gap:8px}
+#drop.hot,#drop:hover{border-color:var(--mint);background:#192320}
+#art{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#drop>*:not(canvas){position:relative}
+#drop h2{font-size:21px}
+#drop .primary{margin-top:9px;padding:10px 20px;border-radius:9px;font-weight:600;display:inline-flex;align-items:center;gap:8px}
+#drop #file,#replace input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;z-index:1}
+#replace{position:relative;overflow:hidden;font-weight:600;border:1px solid #41424e;background:#25262e;border-radius:9px;padding:9px 14px}
+#drop:focus-within,#replace:focus-within{outline:2px solid var(--mint);outline-offset:2px}
+#drop:has(input:disabled),#replace:has(input:disabled){opacity:.42;cursor:default}
+#drop .hint{max-width:310px}
+.formats{margin-top:14px;flex-wrap:wrap;gap:4px 16px}
+.label{font-weight:600;margin-bottom:8px;display:block}
+input,select{accent-color:var(--mint);min-width:0}
+select{width:100%;padding:10px 12px}
+input[type=number]{width:82px;padding:8px}
+input[type=range]{width:100%;margin:0;cursor:pointer}
+select:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid var(--mint)}
+.divider{height:1px;background:var(--edge);margin:20px 0}
+#advanced{margin-top:16px}
+#advanced summary{cursor:pointer;color:var(--dim);font-weight:600}
+#advancedControls{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:12px}
+#advancedControls .row{gap:6px}
+#advancedControls h3{margin-bottom:6px}
+#advancedControls select{font-size:13px;padding:7px}
+#advancedControls .fixed{margin-bottom:8px}
+.modes{display:flex;gap:4px;background:#121318;border-radius:10px;padding:4px;margin:14px 0}
+.modes button{flex:1;border:0;font-size:13px;background:none;color:var(--dim)}
+.modes button.on{background:#32343e;color:white;box-shadow:0 1px 2px #0004}
+#choices{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:16px}
+.slot{flex-direction:column;align-items:stretch;border:1px solid var(--edge);border-radius:12px;padding:15px;background:#202128;gap:10px}
+.slot h3{font-size:15px}
+.slot label{display:flex;gap:8px;align-items:center;cursor:pointer;color:var(--dim)}
+.slot label:has(:checked){color:var(--tone)}
+.slot input{accent-color:var(--tone);height:16px;width:16px;margin:0}
+.slot .row{gap:5px}
+.slot select{font-size:12px;padding:6px}
+.slot:has(:checked){border-color:color-mix(in srgb,var(--tone) 45%,#202128)}
+#choices .hint{font-size:12px}
+.note{margin-top:17px;line-height:1.55}
+.toggle{justify-content:space-between;margin:18px 0}
+.toggle input{appearance:none;width:36px;height:21px;border-radius:20px;background:#464852;position:relative;cursor:pointer;flex-shrink:0}
+.toggle input:before{content:"";position:absolute;width:15px;height:15px;top:3px;left:3px;border-radius:50%;background:white}
+.toggle input:checked{background:#3aa27f}
+.toggle input:checked:before{left:18px}
+.actions{display:grid;grid-template-columns:1fr 1fr}
+.actions button{padding:12px 5px}
+#progress{margin:16px 0;position:sticky;top:8px;z-index:3;background:#252830;border:1px solid #40444e;padding:14px 18px;border-radius:12px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+#progress.error,#warnings{color:#ffbf97}
+#sourceName{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.brand,#remove,.live,.buttons button{white-space:nowrap}
+#message{overflow-wrap:anywhere}
+#notice{color:var(--coral);margin-top:10px}
+.track button[aria-pressed=true]{color:#17171b;background:var(--tone)}
+#listenModes button[aria-pressed=true]{color:var(--mint);border-color:#477762;background:#21372e}
+#editList .row{flex-wrap:wrap}
+@media(max-width:560px){
+  header>div .row{gap:4px}
+  #remove{padding:8px 4px;font-size:13px}
+  header>div .row:has(#remove:not([hidden])) .live{display:none}
+  #source .row #sourceName{max-width:100%}
+  #source .row .buttons{width:100%;justify-content:space-between}
+  .track .controls{min-width:0}
+  .track button{min-height:36px}
+  #tracks .track{grid-template-columns:minmax(0,1fr) 38px;gap:10px;padding:12px}
+  #tracks .track .controls{grid-column:1/-1;grid-row:2}
+  #tracks .track .waveArea{grid-column:1/-1;grid-row:3}
+  #tracks .track .btn{grid-column:2;grid-row:1}
+  #tracks .track .controls label{grid-template-columns:32px 1fr 38px}
+  #tracks .track input[type=range]{height:25px}
+  #settings .slot{padding:10px 6px}
+  #settings .slot label{min-height:32px}
+  #settings .slot h3{font-size:14px}
+  #settings .actions button{font-size:13px}
+  #loopRange{flex-wrap:wrap}
+  #progress{flex-wrap:wrap}
+}
+#sourceWave,.wave{display:block;width:100%;height:92px;background:#14151a;border-radius:8px;cursor:crosshair;touch-action:none}
+#sourceWave{margin:16px 0}
+#result{margin-top:20px}
+#result h2{margin-bottom:8px}
+#listenModes{flex-wrap:wrap;margin:12px 0 4px}
+#listenModes button{padding:7px 12px;font-size:13px}
+#listenModes button.on{color:var(--mint);border-color:#477762;background:#21372e}
+.transport{padding:16px 0;flex-wrap:wrap}
+.transport select{width:98px}
+#seek{flex:1;min-width:100px}
+#play{border-radius:50%;height:42px;width:42px}
+.time{font-variant-numeric:tabular-nums;font-size:13px}
+#tracks{display:grid;gap:9px}
+.track{display:grid;align-items:center;grid-template-columns:172px minmax(0,1fr) 180px 38px;gap:16px;padding:11px;background:#202128;border-radius:10px}
+.track .wave{height:58px}
+.waveArea{position:relative;min-width:0;overflow:hidden}
+@media(max-width:850px){.track .waveArea{grid-row:2;grid-column:1/-1}}
+.waveArea .cursor{position:absolute;top:0;bottom:0;width:2px;left:0;background:white;pointer-events:none}
+#loopRange{margin:0 0 12px;flex-wrap:wrap}
+#loopRange input{width:90px}
+summary{cursor:pointer}
+.track .row{gap:6px}
+.track button{font-size:12px;padding:4px 10px}
+.track button.on{color:#17171b;background:var(--tone)}
+.track h3{margin-bottom:6px;color:var(--tone)}
+.track .controls label{display:grid;grid-template-columns:36px 1fr 34px;align-items:center;gap:7px;font-size:12px;color:var(--dim)}
+.track .controls label+label{margin-top:8px}
+.track .btn{padding:9px}
+#editForm{display:flex;align-items:end;gap:10px;flex-wrap:wrap;margin:15px 0}
+#editForm select{width:auto}
+#editList .row{margin:8px 0}
+#editList button{padding:4px 10px}
+#exports{flex-wrap:wrap;margin-top:20px}
+#exports h3{flex:1}
+#warningKey{color:var(--coral)}
+@media(max-width:850px){.grid{grid-template-columns:1fr}.track{grid-template-columns:1fr 1fr 38px;gap:10px}.track .wave{grid-row:2;grid-column:1/-1}.track .controls{grid-column:2}.track .btn{grid-column:3;grid-row:1}}
+@media(max-width:560px){header>div,main{padding-left:14px;padding-right:14px}header>div{height:60px}main{padding-top:16px}section{padding:15px}.brand{font-size:20px}.live{font-size:11px}#choices{gap:6px}.slot{padding:10px 7px;font-size:13px}.slot .row{flex-wrap:wrap}.slot input{width:14px;height:14px}.slot label{gap:5px}.modes button{padding:8px 5px}.track{grid-template-columns:1fr 1fr 32px;padding:8px}.track .controls label{grid-template-columns:25px 1fr 27px;gap:4px}.transport{gap:8px}.transport #seek{order:5;flex-basis:100%}#exports h3{flex-basis:100%}.formats{font-size:12px}#source .row{flex-wrap:wrap}#sourceName{max-width:70%}.grid{gap:14px}.buttons{gap:5px}}
+</style>
+</head>
+<body>
+<header><div>
+<div class="brand"><span class="logo" aria-hidden="true"><i style="--h:12px"></i><i style="--h:24px"></i><i style="--h:34px"></i><i style="--h:20px"></i><i style="--h:28px"></i><i style="--h:12px"></i></span>Bè Hát</div>
+<div class="row"><span class="live">Xử lý trên máy</span><button hidden id="remove" class="ghost">Xóa dự án</button></div>
+</div></header>
+<main>
+<section id="upload">
+<div id="drop">
+<canvas id="art"></canvas>
+<h2>Đưa bản thu vào phòng thu</h2>
+<p class="hint">Kéo thả hoặc dán tệp âm thanh, video vào đây</p>
+<span class="primary" id="browse"><svg viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5"/></svg>Chọn tệp</span>
+<input type="file" id="file" aria-label="Chọn tệp" accept=".wav,.mp3,.m4a,.flac,.ogg,.mp4,.mov,.webm">
+</div>
+<div class="row between formats hint"><span>WAV, MP3, M4A, FLAC, OGG, MP4, MOV, WebM</span><span>Video 2 GB · Âm thanh 512 MB · Tối đa 5 phút</span></div>
+</section>
+<section id="source" hidden>
+<div class="row between"><h2 id="sourceName"></h2><div class="buttons"><button id="original">Nghe gốc</button><label id="replace">Đổi tệp<input type="file" id="replaceFile"></label></div></div>
+<audio id="originalAudio" preload="none"></audio>
+<canvas id="sourceWave" aria-label="Kéo trên sóng âm để chọn đoạn"></canvas>
+<div class="row"><label>Từ <input id="from" type="number" min="0" step=".01"> s</label><label>Đến <input id="to" type="number" min="0" step=".01"> s</label><button id="whole" class="ghost">Toàn bài</button><small>Kéo trên sóng âm để chọn đoạn.</small></div>
+</section>
+<div hidden id="progress"><span id="message" role="status"></span><div class="buttons"><button id="stop">Hủy</button><button id="retry" hidden>Thử lại</button><button id="dismiss" hidden>Đóng</button></div></div>
+<div class="grid" id="settings">
+<section>
+<div class="row between"><h2>Chọn bè</h2><small id="count"></small></div>
+<div id="choices"></div>
+<details id="advanced">
+<summary id="advancedTitle">Chỉnh nâng cao</summary>
+<div class="modes"><button id="scale" class="on">Theo thang âm</button><button id="fixed">Dịch quãng cố định</button></div>
+<div id="advancedControls"></div>
+</details>
+<p id="guide" class="hint note">Bè theo thang âm là gợi ý tự động. Quãng 3 và 5 có thể không hợp với một số hợp âm.</p>
+</section>
+<section>
+<h2>Thiết lập bản thu</h2>
+<label class="toggle"><span><b>Tách giọng khỏi nhạc nền</b><br><small>Tắt nếu bản thu chỉ có giọng hát</small></span><input type="checkbox" id="separate" checked></label>
+<label class="label" for="key">Giọng và thang âm</label>
+<select id="key"></select>
+<div class="divider"></div>
+<div class="actions"><button id="preview" disabled><svg viewBox="0 0 24 24"><path d="M4 12h2m3-5v10m4-14v18m4-14v10m4-5h-1"/></svg>Nghe thử 10s</button><button id="render" disabled class="primary">Tạo bè <svg viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></button></div>
+<p id="summary" class="hint note">Chọn tệp để bắt đầu. Dữ liệu tự xóa sau 1 giờ không hoạt động.</p>
+</section>
+</div>
+<section id="result" hidden>
+<div class="row between"><h2 id="title"></h2><button class="ghost" id="adjust">Chỉnh bè ↑</button></div>
+<p id="analysis"></p><p id="warnings"></p>
+<p id="notice" role="status" hidden></p>
+<button id="nextPart" hidden>Thử 10 giây tiếp theo</button>
+<div class="row" id="listenModes"><button id="practice">Chỉ nghe bè</button><button id="blend">Nghe cả bản phối</button><button id="fullMix" hidden>Tạo cả đoạn đã chọn</button></div>
+<div class="transport">
+<button id="play" class="primary" aria-label="Phát">▶</button>
+<span id="time" class="time"></span>
+<input type="range" min="0" step=".01" id="seek" aria-label="Vị trí phát">
+<select id="tempo" aria-label="Tốc độ"><option value=".5">0,5×</option><option value=".75">0,75×</option><option value="1" selected>1×</option><option value="1.25">1,25×</option><option value="1.5">1,5×</option></select>
+<button id="loop">Lặp đoạn</button>
+<button id="repeatTen">Lặp 10s</button>
+</div>
+<div id="loopRange" class="row" hidden>
+<label>Từ (s) <input type="number" id="a" step=".01"></label><label>Đến (s) <input type="number" id="b" step=".01"></label>
+</div>
+<audio id="player" preload="auto"></audio>
+<div id="tracks"></div>
+<p class="hint note">Kéo trên sóng âm để chọn đoạn lặp hoặc chỉnh cao độ. <span id="warningKey">Vùng cam</span> có cao độ thiếu tin cậy, bè được giảm hoặc tắt. Vùng tím đánh dấu nốt đổi octave.</p>
+<div class="divider"></div>
+<details id="editing">
+<summary>Chỉnh từng đoạn</summary>
+<p class="hint">Đặt thời gian bắt đầu và kết thúc ở phần Lặp đoạn phía trên.</p>
+<div id="editForm">
+<label>Áp dụng<br><select id="target"></select></label>
+<label>Giọng<br><select id="localKey"></select></label>
+<label>Offset (bán âm)<br><input id="shift" type="number" value="0" min="-12" max="12"></label>
+<button id="add">Thêm chỉnh sửa</button>
+</div>
+<div id="editList"></div>
+</details>
+<div class="row between" id="exports"><h3>Xuất âm thanh</h3><button id="zip">ZIP các track</button><button id="mp3">Mix MP3</button><button id="wav" class="primary">Mix WAV</button></div>
+</section>
+</main>
+<script src="/studio.js"></script>
+</body>
+</html>

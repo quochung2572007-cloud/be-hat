@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: be-hat
+    runtime: docker
+    plan: 2c-4g
+    numInstances: 1
+    healthCheckPath: /health
+    envVars:
+      - key: PORT
+        value: "8000"
+      - key: BEHAT_WORKERS
+        value: "1"
+      - key: BEHAT_THREADS
+        value: "2"
+      - key: BEHAT_TTL_SECONDS
+        value: "3600"

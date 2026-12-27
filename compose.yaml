@@ -1,0 +1,48 @@
+services:
+  studio:
+    build: .
+    restart: unless-stopped
+    environment:
+      BEHAT_ORIGIN: https://${BEHAT_DOMAIN:?Set BEHAT_DOMAIN}
+      BEHAT_TTL_SECONDS: ${BEHAT_TTL_SECONDS:-3600}
+      BEHAT_WORKERS: ${BEHAT_WORKERS:-2}
+      BEHAT_THREADS: ${BEHAT_THREADS:-2}
+    read_only: true
+    tmpfs:
+      - /tmp:size=128m,noexec,nosuid
+    volumes:
+      - jobs:/data
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 6g
+    cpus: 4
+    networks:
+      private:
+        ipv4_address: 172.29.95.3
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      BEHAT_DOMAIN: ${BEHAT_DOMAIN:?Set BEHAT_DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certs:/data
+      - config:/config
+    depends_on:
+      studio:
+        condition: service_healthy
+    networks:
+      private:
+        ipv4_address: 172.29.95.2
+volumes:
+  certs:
+  config:
+  jobs:
+networks:
+  private:
+    ipam:
+      config:
+        - subnet: 172.29.95.0/24

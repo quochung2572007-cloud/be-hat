@@ -1,0 +1,14 @@
+*
+!app.py
+!web.py
+!delivery.py
+!audio.py
+!setup_model.py
+!check.py
+!index.html
+!studio.js
+!mediabunny.mjs
+!Mediabunny-LICENSE.txt
+!requirements.txt
+!vocals.onnx
+!Dockerfile

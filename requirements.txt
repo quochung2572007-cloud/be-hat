@@ -1,0 +1,10 @@
+numpy==2.5.5
+scipy==1.18.1
+praat-parselmouth==0.4.7
+av==19.1.0
+fastapi==0.168.5
+uvicorn==0.58.0
+onnxruntime-directml==1.24.4; sys_platform == "win32" and platform_machine == "AMD64"
+onnxruntime==1.32.0; sys_platform != "win32" or platform_machine != "AMD64"
+pydantic==2.14.4
+starlette==1.11.2
