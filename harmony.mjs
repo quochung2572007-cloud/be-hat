@@ -137,8 +137,40 @@ function targets(midi,track,key,config){
   return {shifts,octave:regions(octaves,config.start)}
 }
 
+// Keep unpitched consonants close to a sung note, but leave long pauses and
+// notes excluded by the user's range silent.
+function consonants(mono,midi,shifts,backing){
+  const gain=new Float32Array(midi.length)
+  const extend=(first,step,limit)=>{
+    let distance=limit
+    for(let f=first;f>=0&&f<midi.length;f+=step){
+      if(midi[f]){
+        distance=shifts[f]?0:limit
+        continue
+      }
+      distance++
+      if(distance<limit)gain[f]=Math.max(gain[f],Math.min(1,(limit-distance)/5))
+    }
+  }
+  extend(0,1,15)
+  extend(midi.length-1,-1,20)
+  if(backing){
+    for(let f=0;f<gain.length;f++){
+      if(!gain[f])continue
+      let voice=0,music=0
+      for(let i=f*hop;i<Math.min(mono.length,(f+1)*hop);i++){
+        voice+=mono[i]**2
+        music+=backing[i]**2
+      }
+      // Attenuate low-level leakage during breaks in a backed recording.
+      gain[f]*=Math.min(1,Math.sqrt(voice/(music+1e-9))*9)
+    }
+  }
+  return gain
+}
+
 // Match each output pulse to the nearest input pulse, preserving phrase length.
-function synthesize(mono,midi,shifts){
+function synthesize(mono,midi,shifts,backing){
   const output=new Float32Array(mono.length),weights=new Float32Array(mono.length)
   let center=0,anchor=0,ratio=0
   while(center<mono.length){
@@ -198,17 +230,37 @@ function synthesize(mono,midi,shifts){
     const next=smooth[frame]&&smooth[frame+1]||smooth[frame]
     output[i]*=smooth[frame]+(at-frame)*(next-smooth[frame])
   }
+  const unpitched=consonants(mono,midi,shifts,backing)
   for(let f=0;f<shifts.length;f++){
     if(!shifts[f])continue
-    const start=f*hop
+    const first=f
     while(f<shifts.length&&shifts[f])f++
-    const end=Math.min(output.length,f*hop)
-    const fade=Math.min(2*hop,Math.floor((end-start)/2))
+    const start=first*hop,end=Math.min(output.length,f*hop)
+    const fade=Math.min(hop,Math.floor((end-start)/2))
     for(let i=0;i<fade;i++){
       const gain=.5-.5*Math.cos(Math.PI*i/fade)
       output[start+i]*=gain
       output[end-1-i]*=gain
+      weights[start+i]=(1-gain)*(unpitched[first-1]||0)
+      weights[end-1-i]=(1-gain)*(unpitched[f]||0)
     }
+    weights.fill(0,start+fade,end-fade)
+  }
+  let low=0
+  for(let i=0;i<mono.length;i++){
+    low+=.08*(mono[i]-low)
+    const frame=Math.floor(i/hop)
+    const consonant=.85*mono[i]-.3*low
+    if(shifts[frame]){
+      output[i]+=consonant*weights[i]
+      continue
+    }
+    if(!unpitched[frame])continue
+    const left=unpitched[frame-1]||unpitched[frame]
+    const right=unpitched[frame+1]||unpitched[frame]
+    const fraction=i/hop-frame-.5
+    const strength=unpitched[frame]+Math.abs(fraction)*((fraction<0?left:right)-unpitched[frame])
+    output[i]+=consonant*strength
   }
   return output
 }
@@ -231,12 +283,17 @@ export function makeMix(channels,voice,config,progress){
     tracks.push({name,pcm,peaks:values,channels:samples.length,octave})
   }
   add('Vocal',voice)
-  if(config.separate)add('Nhac-nen',channels.map((v,c)=>v.map((x,i)=>x-voice[c][i])))
+  let backing
+  if(config.separate){
+    const music=channels.map((v,c)=>v.map((x,i)=>x-voice[c][i]))
+    add('Nhac-nen',music)
+    backing=music[0].map((x,i)=>(x+music[1][i])*.5)
+  }
   for(const track of config.tracks){
     progress('Tạo bè · '+track.id)
     const {shifts,octave}=targets(midi,track,key,config)
     const name=track.mode==='fixed'?track.id+'_'+(track.shift>0?'+':'')+track.shift+'st':track.id
-    add(name,[synthesize(mono,midi,shifts)],octave)
+    add(name,[synthesize(mono,midi,shifts,backing)],octave)
   }
   const uses_scale=config.tracks.some(t=>t.mode==='scale'&&t.id[0]!=='8')
   const warnings=[]
