@@ -1,0 +1,185 @@
+const rate=44100, hop=441
+const scales=[[0,2,4,5,7,9,11],[0,2,3,5,7,8,10]]
+const profiles=[[6.35,2.23,3.48,2.33,4.38,4.09,2.52,5.19,2.39,3.66,2.29,2.88],
+  [6.33,2.68,3.52,5.38,2.6,3.53,2.54,4.75,3.98,2.69,3.34,3.17]]
+
+export function peaks(samples,channels=1){
+  const values=new Float32Array(Math.ceil(samples.length/(882*channels)))
+  for(let i=0;i<samples.length;i++){
+    const index=Math.floor(i/(882*channels))
+    values[index]=Math.max(values[index],Math.abs(samples[i]))
+  }
+  return values
+}
+
+// YIN on a 14.7 kHz signal. Use a fixed comparison window for every lag.
+function pitch(mono,progress){
+  const signal=new Float32Array(Math.ceil(mono.length/3)+800)
+  for(let i=0;i<mono.length;i+=3)signal[400+i/3]=(mono[i]+(mono[i+1]||0)+(mono[i+2]||0))/3
+  const count=Math.ceil(mono.length/hop)
+  const midi=new Float32Array(count),rms=new Float32Array(count)
+  const difference=new Float32Array(202)
+  let maximum=0
+  for(let f=0;f<count;f++){
+    if(f%200===0)progress('Đo cao độ · '+Math.floor(f/100)+' giây')
+    const start=400+f*147-300
+    let energy=0
+    for(let i=0;i<400;i++)energy+=signal[start+i]**2
+    rms[f]=Math.sqrt(energy/400)
+    maximum=Math.max(maximum,rms[f])
+    if(rms[f]<.001)continue
+    let sum=0,best=1,lag=0
+    for(let d=1;d<=200;d++){
+      let value=0
+      for(let i=start;i<start+400;i++){
+        const delta=signal[i]-signal[i+d]
+        value+=delta*delta
+      }
+      sum+=value
+      difference[d]=value*d/(sum+1e-12)
+      if(d<19||difference[d-1]>difference[d]||difference[d-1]>difference[d-2])continue
+      if(difference[d-1]<best){
+        lag=d-1
+        best=difference[lag]
+      }
+      if(best<.16)break
+    }
+    if(best>.32)continue
+    const left=difference[lag-1],right=difference[lag+1]
+    const period=lag+.5*(left-right)/Math.max(.00001,left+right-2*best)
+    midi[f]=69+12*Math.log2(14700/(440*period))
+  }
+  for(let i=0;i<count;i++)if(rms[i]<maximum*.011)midi[i]=0
+  const smoothed=midi.slice()
+  for(let i=2;i<count-2;i++){
+    const neighbors=Array.from(midi.subarray(i-2,i+3)).filter(Boolean).sort((a,b)=>a-b)
+    if(neighbors.length<3)continue
+    const center=neighbors[Math.floor(neighbors.length/2)]
+    if(!midi[i]||Math.abs(Math.abs(midi[i]-center)-12)<1.5)smoothed[i]=center
+  }
+  return {midi:smoothed,rms}
+}
+
+function estimate(midi){
+  const hist=new Float32Array(12)
+  let total=0
+  for(const note of midi)if(note){
+    hist[Math.round(note)%12]++
+    total++
+  }
+  const values=Array.from({length:24},(_,key)=>({
+    key,score:hist.reduce((s,v,i)=>s+v*profiles[Math.floor(key/12)][(12+i-key%12)%12],0)
+  })).sort((a,b)=>b.score-a.score)
+  return {key:values[0].key,confidence:Math.min(100,Math.round(100*(values[0].score-values[1].score)/Math.max(250,total)))}
+}
+
+function shiftFor(note,track,key){
+  if(track.mode==='fixed')return track.shift
+  const scale=scales[Math.floor(key/12)]
+  const root=key%12
+  const tone=index=>root+12*Math.floor(index/7)+scale[(index%7+7)%7]
+  let degree=Math.floor((note-root)/12)*7
+  while(tone(degree+1)<note)degree++
+  if(tone(degree+1)-note<note-tone(degree))degree++
+  const steps=({3:2,5:4,8:7})[track.id[0]]*(track.id.endsWith('tren')?1:-1)
+  return tone(degree+steps)-tone(degree)
+}
+
+function regions(mask,offset){
+  const ranges=[]
+  let first=-1
+  for(let i=0;i<=mask.length;i++){
+    if(mask[i]&&first<0)first=i
+    if(!mask[i]&&first>=0){
+      ranges.push([offset+first/100,offset+i/100])
+      first=-1
+    }
+  }
+  return ranges
+}
+
+function targets(midi,track,key,config){
+  const shifts=new Float32Array(midi.length),octaves=new Uint8Array(midi.length)
+  for(let i=0;i<midi.length;i++){
+    if(!midi[i])continue
+    let current=key,adjust=0
+    const time=config.start+i/100
+    for(const edit of config.edits){
+      if((edit.track==='all'||edit.track===track.id)&&time>=edit.start&&time<edit.end){
+        if(edit.key!==-1)current=edit.key
+        adjust=edit.shift
+      }
+    }
+    let shift=shiftFor(midi[i],track,current)+adjust
+    const note=Math.round(midi[i])+shift
+    const octave=Math.max(Math.ceil((track.low-note)/12),Math.min(0,Math.floor((track.high-note)/12)))
+    shift+=octave*12
+    if(note+octave*12<track.low||note+octave*12>track.high)continue
+    shifts[i]=2**(shift/12)
+    octaves[i]=octave!==0
+  }
+  return {shifts,octave:regions(octaves,config.start)}
+}
+
+// Match each output pulse to the nearest input pulse, preserving phrase length.
+function synthesize(mono,midi,shifts){
+  const output=new Float32Array(mono.length),weights=new Float32Array(mono.length)
+  let center=0,anchor=0,ratio=0
+  while(center<mono.length){
+    const frame=Math.floor(center/hop)
+    if(!shifts[frame]){
+      center=(frame+1)*hop
+      ratio=0
+      continue
+    }
+    const period=rate/(440*2**((midi[frame]-69)/12))
+    if(!ratio||Math.abs(anchor-center)>period*3)anchor=center
+    ratio=ratio?ratio+.25*(shifts[frame]-ratio):shifts[frame]
+    while(anchor<center-period/2)anchor+=period
+    const to=Math.round(center)
+    const radius=Math.ceil(period/ratio)
+    for(let i=-radius;i<=radius;i++){
+      const source=anchor+i*ratio
+      const point=Math.floor(source)
+      if(to+i<0||to+i>=mono.length||point<0||point+1>=mono.length)continue
+      const w=.5+.5*Math.cos(Math.PI*i/radius)
+      output[to+i]+=(mono[point]+(mono[point+1]-mono[point])*(source-point))*w
+      weights[to+i]+=w
+    }
+    center+=period/ratio
+  }
+  for(let i=0;i<output.length;i++)output[i]/=Math.max(.85,weights[i])
+  return output
+}
+
+export function makeMix(channels,voice,config,progress){
+  const length=voice[0].length
+  const mono=new Float32Array(length)
+  for(let i=0;i<length;i++)mono[i]=(voice[0][i]+voice[1][i])/2
+  const {midi,rms}=pitch(mono,progress)
+  const detected=estimate(midi)
+  const key=config.key<0?detected.key:config.key
+  const tracks=[]
+  function add(name,samples,octave=[]){
+    const pcm=new Int16Array(length*samples.length)
+    for(let c=0;c<samples.length;c++)for(let i=0;i<length;i++){
+      pcm[i*samples.length+c]=Math.round(Math.min(1,Math.max(-1,samples[c][i]))*32767)
+    }
+    const values=peaks(pcm,samples.length)
+    for(let i=0;i<values.length;i++)values[i]/=32767
+    tracks.push({name,pcm,peaks:values,channels:samples.length,octave})
+  }
+  add('Vocal',voice)
+  if(config.separate)add('Nhac-nen',channels.map((v,c)=>v.map((x,i)=>x-voice[c][i])))
+  for(const track of config.tracks){
+    progress('Tạo bè · '+track.id)
+    const {shifts,octave}=targets(midi,track,key,config)
+    const name=track.mode==='fixed'?track.id+'_'+(track.shift>0?'+':'')+track.shift+'st':track.id
+    add(name,[synthesize(mono,midi,shifts)],octave)
+  }
+  const uses_scale=config.tracks.some(t=>t.mode==='scale'&&t.id[0]!=='8')
+  const warnings=[]
+  if(uses_scale&&config.key<0&&detected.confidence<45)warnings.push('Giọng chưa chắc chắn. Bạn có thể chọn giọng thủ công.')
+  return {key,manual:config.key>=0,confidence:detected.confidence,uses_scale,tracks,warnings,
+    weak:regions(midi.map((v,i)=>!v&&rms[i]>.002),config.start),start:config.start,duration:length/rate}
+}
