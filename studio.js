@@ -18,7 +18,10 @@ if(demo){
 if(browserMode){
   $('drop').querySelector('.hint').textContent='Âm thanh được xử lý ngay trên thiết bị của bạn'
   $('exports').hidden=true
-  $('separate').closest('label').querySelector('small').textContent='Lần đầu tải 75–90 MB. Tách cả bài có thể mất nhiều phút. Tắt nếu chỉ có giọng hát.'
+  const toggle=$('separate').closest('label')
+  toggle.querySelector('small').textContent='Tắt nếu bản thu chỉ có giọng hát.'
+  toggle.insertAdjacentHTML('afterend','<select id="separator" aria-label="Cách tách giọng"><option value="fast">Tách nhanh · Spleeter</option><option value="detailed">Tách chi tiết · MDX-Net</option></select>')
+  $('separate').onchange=()=>{$('separator').hidden=!$('separate').checked}
 }
 const audio = $('player')
 const originalAudio = $('originalAudio')
@@ -97,6 +100,10 @@ function update(){
   $('count').textContent=count+' bè đã chọn'
   $('preview').disabled=$('render').disabled=busy||changingProject||!source||!count
   $('fullMix').disabled=$('render').disabled
+  if(browserMode){
+    $('separator').hidden=!$('separate').checked
+    $('separator').disabled=Boolean(busy)
+  }
   if(browserMode&&preview)$('fullMix').hidden=Boolean(busy)
   $('nextPart').disabled=Boolean(busy)||changingProject
   $('remove').hidden=!project
@@ -507,10 +514,11 @@ function render(short){
     (data,id,signal)=>loadMix(data,id,signal,short))
 }
 function renderInBrowser(config,signal){
+  config.fast=$('separator').value==='fast'
   const start=Math.round(config.start*44100),end=Math.round(config.end*44100)
   const channels=[0,1].map(i=>source.buffer.getChannelData(i%source.buffer.numberOfChannels).slice(start,end))
   const offset=result?start-Math.round(result.start*44100):0
-  const cached=config.separate&&offset>=0&&tracks.some(t=>t.name==='Nhac-nen')&&
+  const cached=config.separate&&result?.fast===config.fast&&offset>=0&&tracks.some(t=>t.name==='Nhac-nen')&&
     offset+end-start<=tracks[0].pcm.length/2?tracks[0].pcm.subarray(2*offset,2*(offset+end-start)):null
   return new Promise((resolve,reject)=>{
     const worker=new Worker('./browser-worker.mjs',{type:'module'})

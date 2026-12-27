@@ -4,7 +4,7 @@
 
 ## Chạy trong trình duyệt
 
-Bản tĩnh xử lý bản thu trên thiết bị, tối đa 5 phút. Bật tách giọng để dùng MDX-Net Voc FT qua ONNX Runtime Web. Trình duyệt tải mô hình khi cần, ưu tiên WebGPU nếu có và dùng WebAssembly trên CPU khi cần. Dự án nằm trong bộ nhớ của tab, nên tải lại trang sẽ đóng dự án. Có thể nghe và chỉnh từng track ngay trên web.
+Bản tĩnh xử lý bản thu trên thiết bị, tối đa 5 phút. Chế độ Tách nhanh mặc định dùng [Spleeter 2 stems](https://github.com/deezer/spleeter) với [hai mô hình ONNX FP16](https://huggingface.co/csukuangfj/sherpa-onnx-spleeter-2stems-fp16) cho giọng hát và nhạc đệm. Chế độ Tách chi tiết dùng MDX-Net Voc FT cho bản phối khó tách. Trình duyệt tải mô hình khi cần, ưu tiên WebGPU và chuyển sang WebAssembly trên CPU nếu cần. Dự án nằm trong bộ nhớ của tab, nên tải lại trang sẽ đóng dự án. Có thể nghe và chỉnh từng track ngay trên web.
 
 Dùng `python build_browser.py dist` để tạo thư mục tĩnh. Phục vụ thư mục đó qua HTTPS hoặc localhost với MIME `text/javascript` cho MJS và `application/wasm` cho WASM. Chỉ cần máy chủ tệp tĩnh.
 
