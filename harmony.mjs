@@ -180,6 +180,16 @@ function consonants(mono,midi,shifts,backing){
   extend(0,1,15)
   extend(midi.length-1,-1,20)
   if(backing){
+    // In a longer consonant cluster, the two tapers can leave a hole even
+    // though the separated vocal is still strong. Only bridge a gap bounded
+    // by two allowed notes, and use the signal ratio below to reject music.
+    for(let f=1;f<midi.length;f++){
+      if(midi[f]||!shifts[f-1])continue
+      const start=f
+      while(f<midi.length&&!midi[f])f++
+      if(!shifts[f]||f-start>48)continue
+      for(let j=start;j<f;j++)gain[j]=Math.max(gain[j],.55)
+    }
     for(let f=0;f<gain.length;f++){
       if(!gain[f])continue
       let voice=0,music=0
@@ -333,6 +343,49 @@ function synthesize(mono,midi,shifts,backing){
   return output
 }
 
+// A supported note should keep its consonants even when they are quieter than
+// the instruments. Isolated low-energy pitch detections during rests should
+// contribute much less to a harmony.
+function harmonyGain(mono,backing,midi){
+  const support=new Float32Array(midi.length)
+  const gain=new Float32Array(midi.length)
+  const detail=new Float32Array(midi.length)
+  let low=0,mid=0
+  for(let f=0;f<midi.length;f++){
+    let vocal=0,music=0,upper=0
+    for(let i=f*hop;i<Math.min(mono.length,(f+1)*hop);i++){
+      vocal+=mono[i]**2
+      music+=backing[i]**2
+      low+=.24*(mono[i]-low)
+      mid+=.24*(mono[i]-low-mid)
+      upper+=(mono[i]-low-mid)**2
+    }
+    const relative=Math.sqrt(vocal/(music+1e-9))
+    support[f]=Math.min(1,relative*(midi[f]?3:1.8))
+    detail[f]=Math.sqrt(upper/(vocal+1e-9))
+  }
+  for(let f=0;f<gain.length;f++){
+    let nearby=0,texture=0,weightSum=0
+    for(let j=Math.max(0,f-7);j<=Math.min(gain.length-1,f+7);j++){
+      nearby=Math.max(nearby,support[j]*(1-Math.abs(j-f)/10))
+      const weight=8-Math.abs(j-f)
+      texture+=detail[j]*weight
+      weightSum+=weight
+    }
+    const evidence=.6*support[f]+.4*nearby
+    // Narrow instrumental notes can pass a pitch detector. The upper
+    // harmonics and consonants give a second cue for vocal presence.
+    // Low voices have less energy above the formants. Don't interpret that
+    // alone as leakage when a sustained lower note is present.
+    const lowVoice=midi[f]?Math.min(1,Math.max(0,(56-midi[f])/12)):0
+    const clarity=Math.min(1,texture/weightSum/.16+lowVoice)
+    const presence=Math.min(1,evidence*2)
+    const consonant=!midi[f]&&nearby>.5
+    gain[f]=(.35+.65*presence)*(.38+.62*(consonant?1:clarity))
+  }
+  return gain
+}
+
 export function makeMix(channels,voice,config,progress){
   const length=voice[0].length
   const mono=new Float32Array(length)
@@ -357,11 +410,19 @@ export function makeMix(channels,voice,config,progress){
     add('Nhac-nen',music)
     backing=music[0].map((x,i)=>(x+music[1][i])*.5)
   }
+  const clarity=backing&&config.fast?harmonyGain(mono,backing,midi):null
   for(const track of config.tracks){
     progress('Tạo bè · '+track.id)
     const {shifts,octave}=targets(midi,track,key,config)
     const name=track.mode==='fixed'?track.id+'_'+(track.shift>0?'+':'')+track.shift+'st':track.id
-    add(name,[synthesize(mono,midi,shifts,backing)],octave)
+    const harmony=synthesize(mono,midi,shifts,backing)
+    if(clarity){
+      for(let i=0;i<length;i++){
+        const frame=Math.floor(i/hop),next=clarity[frame+1]??clarity[frame]
+        harmony[i]*=clarity[frame]+(next-clarity[frame])*(i/hop-frame)
+      }
+    }
+    add(name,[harmony],octave)
   }
   const uses_scale=config.tracks.some(t=>t.mode==='scale'&&t.id[0]!=='8')
   const warnings=[]

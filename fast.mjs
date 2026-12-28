@@ -122,7 +122,28 @@ export async function fastSeparate(channels,progress,onPreview){
         await fallback()
         mask=await predict(models,input)
       }
+      // Estimate voice presence from energy in the singing band. Smoothing
+      // across adjacent frames keeps quiet attacks from being gated off.
+      const presence=new Float32Array(count)
       for(let frame=0;frame<count;frame++){
+        let total=0,voice=0
+        for(let k=14;k<418;k++){
+          const j=frame*bins+k
+          const power=magnitudes[j]**2+magnitudes[j+plane]**2
+          total+=power
+          voice+=power*mask[j]
+        }
+        presence[frame]=Math.sqrt(voice/(total+1e-9))
+      }
+      for(let frame=0;frame<count;frame++){
+        let strength=0,weightSum=0,nearby=0
+        for(let f=Math.max(0,frame-3);f<=Math.min(count-1,frame+3);f++){
+          const weight=4-Math.abs(f-frame)
+          strength+=presence[f]*weight
+          nearby=Math.max(nearby,presence[f])
+          weightSum+=weight
+        }
+        const active=Math.max(0,Math.min(1,(.65*strength/weightSum+.35*nearby-.055)/.22))
         const position=(start+frame)*hop-size/2
         real.fill(0)
         imag.fill(0)
@@ -134,7 +155,11 @@ export async function fastSeparate(channels,progress,onPreview){
           // Use a gentler magnitude mask in the vocal band so weak syllables
           // survive separation. Keep the stronger bass rejection.
           const blend=Math.min(1,Math.max(0,(k*44100/size-105)/100))
-          const gain=estimate+blend*(Math.sqrt(estimate)-estimate)
+          const base=estimate+blend*(Math.sqrt(estimate)-estimate)
+          const certainty=Math.min(1,Math.max(0,(base-.07)/.5))
+          // Retain the strong vocal bins and gently suppress diffuse leakage.
+          const lift=active*(.36*certainty-.12*(1-certainty))
+          const gain=Math.min(1,base*(.62+.38*active)*(1+lift))
           const a=spectrum[j]*gain,b=spectrum[j+plane]*gain
           const c=spectrum[j+plane*2]*gain,d=spectrum[j+plane*3]*gain
           real[k]=a-d
