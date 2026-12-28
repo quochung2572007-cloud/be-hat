@@ -1,4 +1,4 @@
-import {makeMix} from './harmony.mjs?v=5'
+import {makeMix} from './harmony.mjs?v=6'
 import {separate} from './separate.mjs'
 import {fastSeparate} from './fast.mjs?v=5'
 

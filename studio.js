@@ -18,7 +18,7 @@ if(demo){
 if(browserMode){
   $('drop').querySelector('.hint').textContent='Âm thanh được xử lý ngay trên thiết bị của bạn'
   $('exports').hidden=true
-  $('warningKey').nextSibling.textContent=' là nơi cao độ chưa rõ. Bè giữ lại phụ âm gần nốt hát. Vùng tím đánh dấu nốt đổi octave.'
+  $('warningKey').nextSibling.textContent=' là nơi cao độ chưa rõ. Bè giữ lại một phần giọng gốc giữa các nốt. Vùng tím đánh dấu nốt đổi octave.'
   const toggle=$('separate').closest('label')
   toggle.querySelector('small').textContent='Tắt nếu bản thu chỉ có giọng hát.'
   toggle.insertAdjacentHTML('afterend','<select id="separator" aria-label="Cách tách giọng"><option value="fast">Tách nhanh · Spleeter</option><option value="detailed">Tách chi tiết · MDX-Net</option></select>')
@@ -529,7 +529,7 @@ function renderInBrowser(config,signal){
   const cached=config.separate&&result?.fast===config.fast&&offset>=0&&tracks.some(t=>t.name==='Nhac-nen')&&
     offset+end-start<=tracks[0].pcm.length/2?tracks[0].pcm.subarray(2*offset,2*(offset+end-start)):null
   return new Promise((resolve,reject)=>{
-    const worker=new Worker('./browser-worker.mjs?v=5',{type:'module'})
+    const worker=new Worker('./browser-worker.mjs?v=6',{type:'module'})
     const close=()=>worker.terminate()
     signal.addEventListener('abort',()=>{close();reject(signal.reason)},{once:true})
     worker.onerror=()=>{close();reject(new Error('Không thể khởi động bộ xử lý âm thanh. Hãy tải lại trang.'))}
