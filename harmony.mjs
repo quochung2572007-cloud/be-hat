@@ -1,3 +1,5 @@
+import {fft} from './fast.mjs?v=6'
+
 const rate=44100, hop=441
 const scales=[[0,2,4,5,7,9,11],[0,2,3,5,7,8,10]]
 const profiles=[[6.35,2.23,3.48,2.33,4.38,4.09,2.52,5.19,2.39,3.66,2.29,2.88],
@@ -115,12 +117,52 @@ function pitch(mono,progress){
   return {midi:smoothed,rms}
 }
 
-function estimate(midi){
+// Follow sustained pitches in the backing at 200 ms intervals. Sub-bin peak
+// interpolation separates adjacent notes better than rounding FFT bins.
+function accompaniment(backing){
+  const size=4096,step=20*hop
+  const real=new Float32Array(size),imag=new Float32Array(size)
+  const window=Float32Array.from({length:size},(_,i)=>.5-.5*Math.cos(2*Math.PI*i/size))
+  const bands=new Float32Array(96)
+  const frames=[]
+  for(let center=0;center<backing.length;center+=step){
+    for(let i=0;i<size;i++)real[i]=(backing[center+i-size/2]||0)*window[i]
+    imag.fill(0)
+    fft(real,imag)
+    for(let k=5;k<bands.length;k++)bands[k]=Math.hypot(real[k],imag[k])
+    const notes=new Float32Array(12)
+    let sum=0
+    for(let k=6;k<bands.length-1;k++){
+      const peak=bands[k],left=bands[k-1],right=bands[k+1]
+      if(peak<.5||peak<=left||peak<=right)continue
+      const frequency=(k+.5*(left-right)/(left+right-2*peak))*rate/size
+      const note=69+12*Math.log2(frequency/440)
+      const weight=peak*(1-1.6*Math.abs(note-Math.round(note)))
+      notes[Math.round(note)%12]+=weight
+      sum+=weight
+    }
+    if(sum>0)for(let i=0;i<12;i++)notes[i]/=sum
+    frames.push(notes)
+  }
+  return frames
+}
+
+function estimate(midi,backingNotes){
   const hist=new Float32Array(12)
   let total=0
   for(const note of midi)if(note){
     hist[Math.round(note)%12]++
     total++
+  }
+  // Give a sustained chord and a sung note comparable weight. Avoid letting
+  // a long instrumental intro override a clear vocal melody.
+  if(backingNotes){
+    const weight=Math.min(20,Math.max(1,total)/backingNotes.length)
+    for(const notes of backingNotes)for(let i=0;i<12;i++){
+      const value=notes[i]*weight
+      hist[i]+=value
+      total+=value
+    }
   }
   const values=Array.from({length:24},(_,key)=>({
     key,score:hist.reduce((s,v,i)=>s+v*profiles[Math.floor(key/12)][(12+i-key%12)%12],0)
@@ -156,7 +198,7 @@ function regions(mask,offset){
   return ranges
 }
 
-function targets(midi,track,key,config){
+function targets(midi,track,key,config,backingNotes){
   const shifts=new Float32Array(midi.length),octaves=new Uint8Array(midi.length)
   for(let i=0;i<midi.length;i++){
     if(!midi[i])continue
@@ -168,7 +210,17 @@ function targets(midi,track,key,config){
         adjust=edit.shift
       }
     }
-    let shift=shiftFor(midi[i],track,current)+adjust
+    let shift=shiftFor(midi[i],track,current)
+    if(backingNotes&&track.mode==='scale'&&track.id[0]==='3'&&current===key&&config.key<0&&!config.edits.length){
+      // Only override the scale when two adjacent observations agree on
+      // the other third. A single drum hit or overtone should not flip it.
+      const root=Math.round(midi[i])
+      const other=shift>0?7-shift:-7-shift
+      const index=Math.round(i/20)
+      const present=notes=>notes&&notes[(root+other+12)%12]>.18&&notes[(root+shift+12)%12]<.07
+      if(present(backingNotes[index])&&(present(backingNotes[index-1])||present(backingNotes[index+1])))shift=other
+    }
+    shift+=adjust
     const note=Math.round(midi[i])+shift
     const octave=Math.max(Math.ceil((track.low-note)/12),Math.min(0,Math.floor((track.high-note)/12)))
     shift+=octave*12
@@ -411,11 +463,17 @@ function synthesize(mono,midi,shifts,backing,track){
     }
     weights.fill(0,start+fade,end-fade)
   }
-  let low=0
+  // Preserve the timing of sibilants by restoring only the high-frequency
+  // difference between the separated vocal and the shifted consonant.
+  let low=0,firstLow=0,secondLow=0
   for(let i=0;i<mono.length;i++){
     low+=.08*(shifted[i]-low)
+    const difference=mono[i]-shifted[i]
+    firstLow+=.46*(difference-firstLow)
+    const high=difference-firstLow
+    secondLow+=.46*(high-secondLow)
     const frame=Math.floor(i/hop)
-    const consonant=.85*shifted[i]-.3*low
+    const consonant=.85*(shifted[i]+high-secondLow)-.3*low
     if(shifts[frame]){
       output[i]+=consonant*weights[i]
       continue
@@ -433,7 +491,7 @@ function synthesize(mono,midi,shifts,backing,track){
     let energy=0
     for(let i=f*hop;i<Math.min(mono.length,(f+1)*hop);i++)energy+=output[i]**2/hop
     const factor=Math.sqrt((reference[f]+1e-7)/(energy+1e-7))
-    correction[f]=Math.min(1.8,Math.max(.75,factor**.7))
+    correction[f]=Math.min(1.8,Math.max(.55,factor**.85))
   }
   for(let i=0;i<output.length;i++){
     const at=Math.max(0,i/hop-.5),frame=Math.floor(at)
@@ -491,8 +549,6 @@ export function makeMix(channels,voice,config,progress){
   const mono=new Float32Array(length)
   for(let i=0;i<length;i++)mono[i]=(voice[0][i]+voice[1][i])/2
   const {midi,rms}=pitch(mono,progress)
-  const detected=estimate(midi)
-  const key=config.key<0?detected.key:config.key
   const tracks=[]
   const warnings=[]
   function add(name,samples,octave=[]){
@@ -511,10 +567,14 @@ export function makeMix(channels,voice,config,progress){
     add('Nhac-nen',music)
     backing=music[0].map((x,i)=>(x+music[1][i])*.5)
   }
+  const uses_scale=config.tracks.some(t=>t.mode==='scale'&&t.id[0]!=='8'&&t.id!=='5-tren')
+  const backingNotes=backing&&uses_scale&&config.key<0?accompaniment(backing):null
+  const detected=estimate(midi,backingNotes)
+  const key=config.key<0?detected.key:config.key
   const clarity=backing&&config.fast?harmonyGain(mono,backing,midi):null
   for(const track of config.tracks){
     progress('Tạo bè · '+track.id)
-    const {shifts,octave}=targets(midi,track,key,config)
+    const {shifts,octave}=targets(midi,track,key,config,backingNotes)
     if(midi.some((note,i)=>note&&!shifts[i]))warnings.push('Một số nốt của '+track.id+' nằm ngoài âm vực đã chọn và được tắt.')
     const name=track.mode==='fixed'?track.id+'_'+(track.shift>0?'+':'')+track.shift+'st':track.id
     const harmony=synthesize(mono,midi,shifts,backing,track)
@@ -533,8 +593,7 @@ export function makeMix(channels,voice,config,progress){
     }
     add(name,[harmony],octave)
   }
-  const uses_scale=config.tracks.some(t=>t.mode==='scale'&&t.id[0]!=='8'&&t.id!=='5-tren')
-  if(uses_scale&&config.key<0&&detected.confidence<45)warnings.push('Giọng chưa chắc chắn. Bạn có thể chọn giọng thủ công.')
+  if(uses_scale&&config.key<0&&detected.confidence<15)warnings.push('Chưa chắc giọng của bài. Bạn có thể chọn giọng thủ công.')
   return {key,manual:config.key>=0,confidence:detected.confidence,uses_scale,tracks,warnings,
     weak:regions(midi.map((v,i)=>!v&&rms[i]>.002),config.start),start:config.start,duration:length/rate}
 }

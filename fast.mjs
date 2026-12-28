@@ -8,7 +8,7 @@ const cos=Float32Array.from({length:size/2},(_,i)=>Math.cos(2*Math.PI*i/size))
 const sin=Float32Array.from({length:size/2},(_,i)=>Math.sin(2*Math.PI*i/size))
 const reverse=Uint16Array.from({length:size},(_,i)=>parseInt(i.toString(2).padStart(12,'0').split('').reverse().join(''),2))
 
-function fft(real,imag,inverse=false){
+export function fft(real,imag,inverse=false){
   for(let i=0;i<size;i++){
     const j=reverse[i]
     if(j>i){
