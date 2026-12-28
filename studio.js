@@ -1,7 +1,7 @@
 const $ = id => document.getElementById(id)
 const hosted = document.body.dataset.hosted==='1'
 const browserMode = document.body.dataset.browser==='1'
-const scaleGuide=browserMode?'Quãng 5 trên luôn cao hơn 7 bán âm. Quãng 3 và quãng 5 dưới theo thang âm.':'Bè theo thang âm là gợi ý tự động. Quãng 3 và 5 có thể không hợp với một số hợp âm.'
+const scaleGuide=browserMode?'Quãng 3 tự chọn nốt theo giọng hát và nhạc đệm. Quãng 5 trên giữ +7 bán âm.':'Bè theo thang âm là gợi ý tự động. Quãng 3 và 5 có thể không hợp với một số hợp âm.'
 const demo = document.body.dataset.demo==='1'
 const maxBytes = (demo?16:512)*1024**2
 const maxSeconds = demo?20:300
@@ -20,7 +20,8 @@ if(browserMode){
   $('drop').querySelector('.hint').textContent='Âm thanh được xử lý ngay trên thiết bị của bạn'
   $('exports').hidden=true
   $('guide').textContent=scaleGuide
-  $('warningKey').nextSibling.textContent=' là nơi cao độ chưa rõ. Bè vẫn dịch cao độ ở các đoạn này. Vùng tím đánh dấu nốt đổi octave.'
+  $('nextPart').textContent='Nghe thử 10 giây tiếp theo'
+  $('warningKey').nextSibling.textContent=' đánh dấu đoạn khó nhận diện cao độ. Vùng tím đánh dấu nốt đổi octave.'
   const toggle=$('separate').closest('label')
   toggle.querySelector('small').textContent='Tắt nếu bản thu chỉ có giọng hát.'
   toggle.insertAdjacentHTML('afterend','<select id="separator" aria-label="Cách tách giọng"><option value="fast">Tách nhanh · Spleeter</option><option value="detailed">Tách chi tiết · MDX-Net</option></select>')
@@ -189,9 +190,15 @@ function selectRegion(el,start,duration,first,last){
     if(first==='a')$('loopRange').hidden=false
     redraw()
   }
-  el.onpointerup=el.onpointercancel=()=>{origin=null}
+  el.onpointerup=el.onpointercancel=()=>{
+    origin=null
+    if(first==='a')syncPlaybackLoop()
+  }
 }
-for(const id of ['a','b','from','to'])$(id).oninput=redraw
+for(const id of ['a','b','from','to'])$(id).oninput=()=>{
+  if(id==='a'||id==='b')syncPlaybackLoop()
+  redraw()
+}
 function show(text,error=false){
   if(error&&busy&&result){
     $('notice').textContent=text
@@ -507,9 +514,9 @@ document.ondragover=e=>{e.preventDefault();$('drop').classList.add('hot')}
 document.ondragleave=()=>$('drop').classList.remove('hot')
 document.ondrop=e=>{e.preventDefault();$('drop').classList.remove('hot');upload(e.dataTransfer.files[0])}
 document.onpaste=e=>{if(e.clipboardData.files.length)upload(e.clipboardData.files[0])}
-function render(short){
+function render(short,previewStart){
   if(busy||changingProject)return
-  const start=+$('from').value,end=Math.min(source.duration,+$('to').value)
+  const start=previewStart??+$('from').value,end=Math.min(source.duration,+$('to').value)
   retry=null
   if(start<0||end-start<.49||+$('to').value>source.duration+.005)return show('Chọn đoạn dài ít nhất 0,5 giây trong bản thu.',true)
   shortRequest=short
@@ -527,11 +534,12 @@ function renderInBrowser(config,signal){
   config.fast=$('separator').value==='fast'
   const start=Math.round(config.start*44100),end=Math.round(config.end*44100)
   const channels=[0,1].map(i=>source.buffer.getChannelData(i%source.buffer.numberOfChannels).slice(start,end))
-  const offset=result?start-Math.round(result.start*44100):0
-  const cached=config.separate&&result?.fast===config.fast&&offset>=0&&tracks.some(t=>t.name==='Nhac-nen')&&
-    offset+end-start<=tracks[0].pcm.length/2?tracks[0].pcm.subarray(2*offset,2*(offset+end-start)):null
+  const stem=source.stem
+  const offset=stem?start-stem.start:0
+  const cached=config.separate&&stem?.fast===config.fast&&offset>=0&&offset+channels[0].length<=stem.pcm.length/2?
+    stem.pcm.subarray(2*offset,2*(offset+channels[0].length)):null
   return new Promise((resolve,reject)=>{
-    const worker=new Worker('./browser-worker.mjs?v=8',{type:'module'})
+    const worker=new Worker('./browser-worker.mjs?v=9',{type:'module'})
     const close=()=>worker.terminate()
     signal.addEventListener('abort',()=>{close();reject(signal.reason)},{once:true})
     worker.onerror=()=>{close();reject(new Error('Không thể khởi động bộ xử lý âm thanh. Hãy tải lại trang.'))}
@@ -586,6 +594,13 @@ async function loadMix(data,id,signal,short,settings=tracks){
     next.push(...await Promise.all(data.tracks.slice(i,i+2).map((item,j)=>load(item,i+j))))
   }
   if(signal?.aborted)return
+  if(browserMode&&next.some(t=>t.name==='Nhac-nen')){
+    const start=Math.round(data.start*44100)
+    const stem=source.stem
+    if(!stem||stem.fast!==data.fast||start<stem.start||start+frames>stem.start+stem.pcm.length/2){
+      source.stem={start,fast:data.fast,pcm:next[0].pcm}
+    }
+  }
   const wasPlaying=liveNodes.length>0||!audio.paused
   const position=result&&result.start===data.start?currentTime():0
   const previousLoop=loop&&result?.start===data.start?[$('a').value,$('b').value]:null
@@ -608,11 +623,11 @@ function display(){
   $('fullMix').disabled=Boolean(busy)
   const hasHarmony=tracks.some(t=>t.channels===1&&t.peaks.some(p=>p>.0001))
   $('practice').disabled=!hasHarmony
-  $('nextPart').hidden=hasHarmony||!preview||result.start+result.duration>=+$('to').value-.49
+  $('nextPart').hidden=!preview||result.start+result.duration>=+$('to').value-.49
   const fixed=tracks.some(t=>t.name.includes('_'))
   const fifth=tracks.some(t=>t.name==='5-tren')
   const pitchLabel=fixed?'Dịch quãng cố định':result.uses_scale===false?(fifth?'Quãng 5 trên · +7 bán âm':'Bè cùng giọng, khác octave'):
-    keyName(result.key)+(result.manual?' · Đã chọn':' · Độ tin cậy '+result.confidence+'%')
+    keyName(result.key)+(result.manual?' · Đã chọn':browserMode?' · Ước tính':' · Độ tin cậy '+result.confidence+'%')
   $('analysis').textContent=(hasHarmony?pitchLabel:'Chưa có bè nghe được')+' · '+range(result.start,result.start+result.duration)
   $('warnings').textContent=result.warnings.join(' ')+(hasHarmony?'':' Chọn đoạn có giọng hát hoặc tắt Tách giọng nếu bạn đã có bản thu riêng.')
   $('a').value=result.start
@@ -648,6 +663,12 @@ function display(){
       button.setAttribute('aria-label',(i?'Solo ':'Tắt ')+name)
       button.onclick=()=>{
         t[field]=!t[field]
+        if(t[field]){
+          const other=line.querySelectorAll('button')[1-i]
+          t[i?'mute':'solo']=false
+          other.classList.remove('on')
+          other.setAttribute('aria-pressed','false')
+        }
         button.classList.toggle('on',t[field])
         button.setAttribute('aria-pressed',String(t[field]))
         schedule()
@@ -690,8 +711,36 @@ function setGains(){
     gains.forEach((gain,i)=>gain.gain.setTargetAtTime(amounts[i],context.currentTime,.008))
   }
 }
+function loopBounds(){
+  if(!loop||!result)return null
+  const a=+$('a').value-result.start,b=Math.min(result.duration,+$('b').value-result.start)
+  if(a>=0&&b>a+.1&&+$('b').value<=result.start+result.duration+.005)return [a,b]
+  return null
+}
+function setNodeLoop(node,bounds){
+  node.loop=Boolean(bounds)
+  if(bounds){
+    node.loopStart=bounds[0]
+    node.loopEnd=bounds[1]
+  }
+}
+function syncPlaybackLoop(){
+  if(!liveNodes.length)return
+  const position=currentTime()
+  const bounds=loopBounds()
+  for(const {node} of liveNodes)setNodeLoop(node,bounds)
+  anchor=context.currentTime-position
+  if(bounds&&(position<bounds[0]||position>=bounds[1]))seekTo(bounds[0])
+}
 function currentTime(){
-  if(liveNodes.length)return Math.max(0,Math.min(result.duration,context.currentTime-anchor))
+  if(liveNodes.length){
+    const elapsed=Math.max(0,context.currentTime-anchor)
+    const node=liveNodes[0].node
+    if(node.loop&&elapsed>=node.loopEnd){
+      return node.loopStart+(elapsed-node.loopStart)%(node.loopEnd-node.loopStart)
+    }
+    return Math.min(result.duration,elapsed)
+  }
   return +$('tempo').value===1?cursor:audio.currentTime
 }
 function pausePlayback(){
@@ -746,17 +795,22 @@ function livePlay(){
   setGains()
   const start=context.currentTime+.02
   anchor=start-cursor
-  for(const {node} of liveNodes)node.start(start,cursor)
+  const bounds=loopBounds()
+  for(const {node} of liveNodes){
+    setNodeLoop(node,bounds)
+    node.start(start,cursor)
+  }
   $('play').textContent='Ⅱ'
   $('play').ariaLabel='Tạm dừng'
   clockTimer=setInterval(()=>{
-    if(currentTime()>=result.duration&&!loop)pausePlayback()
-    checkLoop()
+    if(currentTime()>=result.duration&&!liveNodes[0]?.node.loop)pausePlayback()
     updateTime()
   },80)
 }
 function seekTo(seconds){
   if(+$('tempo').value===1){
+    const bounds=loopBounds()
+    if(bounds&&(seconds<bounds[0]||seconds>=bounds[1]))seconds=bounds[0]
     const playing=liveNodes.length>0
     pausePlayback()
     cursor=seconds
@@ -826,9 +880,10 @@ audio.onplay=()=>{$('play').textContent='Ⅱ';$('play').ariaLabel='Tạm dừng'
 audio.onpause=()=>{$('play').textContent='▶';$('play').ariaLabel='Phát'}
 $('seek').oninput=()=>seekTo(+$('seek').value)
 function checkLoop(){
-  if(!loop||!result)return
-  const a=+$('a').value-result.start,b=+$('b').value-result.start
-  if(a>=0&&b>a+.1&&b<=result.duration+.005&&(currentTime()>=b-.015||currentTime()<a-.01))seekTo(a)
+  const bounds=loopBounds()
+  if(!bounds)return
+  const [a,b]=bounds
+  if(currentTime()>=b||currentTime()<a)seekTo(a)
 }
 function restoreLoop(a,b){
   if(+a<result.start||+b>result.start+result.duration+.005||+b-+a<.1)return
@@ -839,6 +894,7 @@ function restoreLoop(a,b){
   redraw()
 }
 function syncLoop(){
+  syncPlaybackLoop()
   $('loop').classList.toggle('primary',loop)
   $('loop').setAttribute('aria-pressed',String(loop))
   $('loopRange').hidden=!loop&&!$('editing').open
@@ -854,11 +910,14 @@ $('repeatTen').onclick=()=>{
   $('a').value=(result.start+start).toFixed(2)
   $('b').value=(result.start+Math.min(start+10,result.duration)).toFixed(2)
   loop=true
+  seekTo(Math.max(0,+$('a').value-result.start))
   syncLoop()
-  seekTo(start)
   redraw()
 }
-audio.onended=()=>{if(loop&&result){audio.currentTime=Math.max(0,+$('a').value-result.start);audio.play()}}
+audio.onended=()=>{
+  const bounds=loopBounds()
+  if(bounds){audio.currentTime=bounds[0];audio.play()}
+}
 audio.ontimeupdate=()=>{
   if(!result||+$('tempo').value===1)return
   checkLoop()
@@ -875,12 +934,10 @@ $('adjust').onclick=()=>$('settings').scrollIntoView({behavior:'smooth'})
 $('fullMix').onclick=()=>render(false)
 $('nextPart').onclick=()=>{
   if(busy)return
-  $('from').value=(result.start+result.duration).toFixed(2)
-  redraw()
-  render(true)
+  render(true,result.start+result.duration)
 }
 function updateListenMode(){
-  const only=!$('practice').disabled&&tracks.every(t=>t.channels===1||t.mute)
+  const only=!$('practice').disabled&&tracks.every(t=>t.channels===1||t.mute)&&tracks.some(t=>t.channels===1&&!t.mute)
   $('practice').classList.toggle('on',only&&!tracks.some(t=>t.solo))
   $('blend').classList.toggle('on',tracks.every(t=>!t.mute&&!t.solo))
   for(const id of ['practice','blend'])$(id).setAttribute('aria-pressed',String($(id).classList.contains('on')))
@@ -888,8 +945,9 @@ function updateListenMode(){
 for(const id of ['practice','blend']){
   $(id).onclick=()=>{
     const only=id==='practice'
+    const muted=tracks.filter(t=>t.channels===1).every(t=>t.mute)
     for(const [i,t] of tracks.entries()){
-      t.mute=only&&t.channels!==1
+      t.mute=only&&(t.channels!==1||(!muted&&t.mute))
       t.solo=false
       const buttons=$('tracks').children[i].querySelectorAll('button')
       buttons[0].classList.toggle('on',t.mute)

@@ -1,6 +1,6 @@
-import {makeMix} from './harmony.mjs?v=8'
+import {makeMix} from './harmony.mjs?v=9'
 import {separate} from './separate.mjs'
-import {fastSeparate} from './fast.mjs?v=5'
+import {fastSeparate} from './fast.mjs?v=6'
 
 const progress=message=>postMessage({message})
 function sendMix(type,mix){
