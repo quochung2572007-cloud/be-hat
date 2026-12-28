@@ -187,7 +187,7 @@ function consonants(mono,midi,shifts,backing){
       if(midi[f]||!shifts[f-1])continue
       const start=f
       while(f<midi.length&&!midi[f])f++
-      if(!shifts[f]||f-start>48)continue
+      if(!shifts[f]||f-start>140)continue
       for(let j=start;j<f;j++)gain[j]=Math.max(gain[j],.55)
     }
     for(let f=0;f<gain.length;f++){
@@ -252,7 +252,7 @@ function synthesize(mono,midi,shifts,backing){
     const to=Math.round(center)
     // Preserve the original vowel resonances. For wide shifts, resample
     // partway to avoid cancelling the fundamental on an octave jump.
-    const stretch=ratio>1.65||ratio<.65?ratio:1
+    const stretch=ratio<1?ratio:1+(ratio-1)*Math.min(1,Math.max(0,(ratio-1.25)/.65))
     const radius=Math.ceil(period/Math.min(stretch,ratio))
     for(let i=-radius;i<=radius;i++){
       const source=anchor+i*stretch
@@ -394,6 +394,7 @@ export function makeMix(channels,voice,config,progress){
   const detected=estimate(midi)
   const key=config.key<0?detected.key:config.key
   const tracks=[]
+  const warnings=[]
   function add(name,samples,octave=[]){
     const pcm=new Int16Array(length*samples.length)
     for(let c=0;c<samples.length;c++)for(let i=0;i<length;i++){
@@ -414,6 +415,7 @@ export function makeMix(channels,voice,config,progress){
   for(const track of config.tracks){
     progress('Tạo bè · '+track.id)
     const {shifts,octave}=targets(midi,track,key,config)
+    if(midi.some((note,i)=>note&&!shifts[i]))warnings.push('Một số nốt của '+track.id+' nằm ngoài âm vực đã chọn và được tắt.')
     const name=track.mode==='fixed'?track.id+'_'+(track.shift>0?'+':'')+track.shift+'st':track.id
     const harmony=synthesize(mono,midi,shifts,backing)
     if(clarity){
@@ -422,10 +424,16 @@ export function makeMix(channels,voice,config,progress){
         harmony[i]*=clarity[frame]+(next-clarity[frame])*(i/hop-frame)
       }
     }
+    // Leave headroom for the mix without flattening peaks into hard clips.
+    let peak=0
+    for(const sample of harmony)peak=Math.max(peak,Math.abs(sample))
+    if(peak>.96){
+      const gain=.96/peak
+      for(let i=0;i<length;i++)harmony[i]*=gain
+    }
     add(name,[harmony],octave)
   }
   const uses_scale=config.tracks.some(t=>t.mode==='scale'&&t.id[0]!=='8')
-  const warnings=[]
   if(uses_scale&&config.key<0&&detected.confidence<45)warnings.push('Giọng chưa chắc chắn. Bạn có thể chọn giọng thủ công.')
   return {key,manual:config.key>=0,confidence:detected.confidence,uses_scale,tracks,warnings,
     weak:regions(midi.map((v,i)=>!v&&rms[i]>.002),config.start),start:config.start,duration:length/rate}
