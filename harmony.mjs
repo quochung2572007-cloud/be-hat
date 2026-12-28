@@ -98,6 +98,20 @@ function pitch(mono,progress){
     const midpoint=(smoothed[i-1]+smoothed[i+1])*.5
     if(Math.abs(smoothed[i-1]-smoothed[i+1])<1.5&&Math.abs(smoothed[i]-midpoint)>1.5)smoothed[i]=midpoint
   }
+  // Very short octave jumps are usually harmonics picked up during a
+  // consonant. Use the longer surrounding note to set pulse spacing.
+  for(let f=1;f<smoothed.length;f++){
+    if(!smoothed[f])continue
+    const start=f
+    const note=smoothed[f]
+    while(f<smoothed.length&&smoothed[f]&&Math.abs(smoothed[f]-note)<2)f++
+    if(f-start>6)continue
+    const before=smoothed[start-1],after=smoothed[f]
+    const neighbor=after||before
+    if(!neighbor||Math.abs(Math.abs(note-neighbor)-12)>1.5)continue
+    if(before&&after&&Math.abs(before-after)>2)continue
+    for(let j=start;j<f;j++)smoothed[j]+=12*Math.sign(neighbor-note)
+  }
   return {midi:smoothed,rms}
 }
 
@@ -162,6 +176,21 @@ function targets(midi,track,key,config){
     shifts[i]=2**(shift/12)
     octaves[i]=octave!==0
   }
+  // Keep the interval steady when vibrato crosses a scale boundary briefly.
+  if(track.mode==='scale'&&track.id[0]==='3'&&!config.edits.length){
+    const raw=shifts.slice()
+    for(let f=0;f<raw.length;f++){
+      if(!raw[f]||octaves[f])continue
+      let total=0,count=0
+      for(let j=Math.max(0,f-4);j<=Math.min(raw.length-1,f+4);j++){
+        if(raw[j]&&!octaves[j]){
+          total+=raw[j]
+          count++
+        }
+      }
+      shifts[f]=total/count
+    }
+  }
   return {shifts,octave:regions(octaves,config.start)}
 }
 
@@ -194,7 +223,7 @@ function consonants(mono,midi,shifts,backing){
       for(let j=start;j<f;j++)gain[j]=Math.max(gain[j],.55)
     }
     for(let f=0;f<gain.length;f++){
-      if(!gain[f])continue
+      if(midi[f])continue
       let voice=0,music=0
       for(let i=f*hop;i<Math.min(mono.length,(f+1)*hop);i++){
         voice+=mono[i]**2
@@ -202,7 +231,9 @@ function consonants(mono,midi,shifts,backing){
       }
       // Attenuate low-level leakage during breaks in a backed recording.
       const ratio=Math.sqrt(voice/(music+1e-9))
-      gain[f]*=Math.min(1,ratio*16)
+      const presence=Math.min(1,Math.max(0,(ratio-.12)/.38))
+      const strength=Math.min(1,Math.sqrt(voice/hop)/.018)
+      gain[f]=Math.max(gain[f]*Math.min(1,ratio*16),presence*strength)
     }
   }
   return gain
@@ -250,14 +281,15 @@ function shiftGap(mono,first,last,ratio){
       let best=-Infinity
       // Align the overlapping waveforms, limiting drift from the source time.
       for(let offset=-256;offset<=256;offset+=4){
-        let dot=0,energy=0
+        let dot=0,energy=0,reference=0
         for(let i=0;i<step;i+=8){
           const x=sample(previous+i*ratio)
           const y=sample(center+offset+(i-step)*ratio)
           dot+=x*y
           energy+=y*y
+          reference+=x*x
         }
-        const score=dot/Math.sqrt(energy+1e-9)-Math.abs(offset)*.0001
+        const score=2*dot/(energy+reference+1e-8)-Math.abs(offset)*.0002
         if(score>best){
           anchor=center+offset
           best=score
@@ -274,7 +306,7 @@ function shiftGap(mono,first,last,ratio){
 }
 
 // Match each output pulse to the nearest input pulse, preserving phrase length.
-function synthesize(mono,midi,shifts,backing){
+function synthesize(mono,midi,shifts,backing,track){
   const output=new Float32Array(mono.length),weights=new Float32Array(mono.length)
   let center=0,anchor=0,ratio=0
   while(center<mono.length){
@@ -342,14 +374,15 @@ function synthesize(mono,midi,shifts,backing){
     output[i]*=smooth[frame]+(at-frame)*(next-smooth[frame])
   }
   const unpitched=consonants(mono,midi,shifts,backing)
+  const fallback=track.mode==='fixed'?track.shift:shiftFor(69,track,0)
   const shifted=new Float32Array(mono.length)
   for(let f=0;f<unpitched.length;f++){
     if(!unpitched[f])continue
     const first=f
     while(f<unpitched.length&&unpitched[f])f++
     const start=Math.max(0,(first-1)*hop),end=Math.min(mono.length,(f+1)*hop)
-    // Each supported gap touches at least one allowed note.
-    const ratio=shifts[first-1]||shifts[f]
+    // A clip may start or end on an untracked syllable.
+    const ratio=shifts[first-1]||shifts[f]||2**(fallback/12)
     shifted.set(shiftGap(mono,start,end,ratio),start)
   }
   // A weak syllable between two strong vowels needs extra support. Limit
@@ -393,6 +426,19 @@ function synthesize(mono,midi,shifts,backing){
     const fraction=i/hop-frame-.5
     const strength=unpitched[frame]+Math.abs(fraction)*((fraction<0?left:right)-unpitched[frame])
     output[i]+=consonant*strength
+  }
+  // Match the local envelope after overlaps, including weak attacks.
+  const correction=new Float32Array(midi.length)
+  for(let f=0;f<correction.length;f++){
+    let energy=0
+    for(let i=f*hop;i<Math.min(mono.length,(f+1)*hop);i++)energy+=output[i]**2/hop
+    const factor=Math.sqrt((reference[f]+1e-7)/(energy+1e-7))
+    correction[f]=Math.min(1.8,Math.max(.75,factor**.7))
+  }
+  for(let i=0;i<output.length;i++){
+    const at=Math.max(0,i/hop-.5),frame=Math.floor(at)
+    const next=correction[frame+1]??correction[frame]
+    output[i]*=correction[frame]+(next-correction[frame])*(at-frame)
   }
   return output
 }
@@ -471,7 +517,7 @@ export function makeMix(channels,voice,config,progress){
     const {shifts,octave}=targets(midi,track,key,config)
     if(midi.some((note,i)=>note&&!shifts[i]))warnings.push('Một số nốt của '+track.id+' nằm ngoài âm vực đã chọn và được tắt.')
     const name=track.mode==='fixed'?track.id+'_'+(track.shift>0?'+':'')+track.shift+'st':track.id
-    const harmony=synthesize(mono,midi,shifts,backing)
+    const harmony=synthesize(mono,midi,shifts,backing,track)
     if(clarity){
       for(let i=0;i<length;i++){
         const frame=Math.floor(i/hop),next=clarity[frame+1]??clarity[frame]
