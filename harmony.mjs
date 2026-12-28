@@ -116,6 +116,9 @@ function estimate(midi){
 
 function shiftFor(note,track,key){
   if(track.mode==='fixed')return track.shift
+  // A perfect fifth stays seven semitones above the lead, including on
+  // scale degrees where a diatonic fifth would be diminished.
+  if(track.id==='5-tren')return 7
   const scale=scales[Math.floor(key/12)]
   const root=key%12
   const tone=index=>root+12*Math.floor(index/7)+scale[(index%7+7)%7]
@@ -229,6 +232,47 @@ function nextPulse(mono,anchor,period){
   return position
 }
 
+// When the lead is polyphonic or a consonant has no reliable pitch, shift
+// short overlapping grains instead of copying the lead into the harmony.
+function shiftGap(mono,first,last,ratio){
+  const step=512,span=step*2
+  const sound=new Float32Array(last-first)
+  const window=new Float32Array(span)
+  for(let i=0;i<span;i++)window[i]=.5-.5*Math.cos(Math.PI*i/step)
+  const sample=position=>{
+    const i=Math.floor(position)
+    return i<0||i+1>=mono.length?0:mono[i]+(mono[i+1]-mono[i])*(position-i)
+  }
+  let previous=first-step*ratio
+  for(let center=first;center<last+step;center+=step){
+    let anchor=center
+    if(center!==first){
+      let best=-Infinity
+      // Align the overlapping waveforms, limiting drift from the source time.
+      for(let offset=-256;offset<=256;offset+=4){
+        let dot=0,energy=0
+        for(let i=0;i<step;i+=8){
+          const x=sample(previous+i*ratio)
+          const y=sample(center+offset+(i-step)*ratio)
+          dot+=x*y
+          energy+=y*y
+        }
+        const score=dot/Math.sqrt(energy+1e-9)-Math.abs(offset)*.0001
+        if(score>best){
+          anchor=center+offset
+          best=score
+        }
+      }
+    }
+    for(let i=0;i<span;i++){
+      const index=center-step+i-first
+      if(index>=0&&index<sound.length)sound[index]+=sample(anchor+(i-step)*ratio)*window[i]
+    }
+    previous=anchor
+  }
+  return sound
+}
+
 // Match each output pulse to the nearest input pulse, preserving phrase length.
 function synthesize(mono,midi,shifts,backing){
   const output=new Float32Array(mono.length),weights=new Float32Array(mono.length)
@@ -298,6 +342,16 @@ function synthesize(mono,midi,shifts,backing){
     output[i]*=smooth[frame]+(at-frame)*(next-smooth[frame])
   }
   const unpitched=consonants(mono,midi,shifts,backing)
+  const shifted=new Float32Array(mono.length)
+  for(let f=0;f<unpitched.length;f++){
+    if(!unpitched[f])continue
+    const first=f
+    while(f<unpitched.length&&unpitched[f])f++
+    const start=Math.max(0,(first-1)*hop),end=Math.min(mono.length,(f+1)*hop)
+    // Each supported gap touches at least one allowed note.
+    const ratio=shifts[first-1]||shifts[f]
+    shifted.set(shiftGap(mono,start,end,ratio),start)
+  }
   // A weak syllable between two strong vowels needs extra support. Limit
   // the lift to the separated voice so backing instruments stay out of the mix.
   for(let f=0;f<unpitched.length;f++){
@@ -326,9 +380,9 @@ function synthesize(mono,midi,shifts,backing){
   }
   let low=0
   for(let i=0;i<mono.length;i++){
-    low+=.08*(mono[i]-low)
+    low+=.08*(shifted[i]-low)
     const frame=Math.floor(i/hop)
-    const consonant=.85*mono[i]-.3*low
+    const consonant=.85*shifted[i]-.3*low
     if(shifts[frame]){
       output[i]+=consonant*weights[i]
       continue
@@ -433,7 +487,7 @@ export function makeMix(channels,voice,config,progress){
     }
     add(name,[harmony],octave)
   }
-  const uses_scale=config.tracks.some(t=>t.mode==='scale'&&t.id[0]!=='8')
+  const uses_scale=config.tracks.some(t=>t.mode==='scale'&&t.id[0]!=='8'&&t.id!=='5-tren')
   if(uses_scale&&config.key<0&&detected.confidence<45)warnings.push('Giọng chưa chắc chắn. Bạn có thể chọn giọng thủ công.')
   return {key,manual:config.key>=0,confidence:detected.confidence,uses_scale,tracks,warnings,
     weak:regions(midi.map((v,i)=>!v&&rms[i]>.002),config.start),start:config.start,duration:length/rate}
