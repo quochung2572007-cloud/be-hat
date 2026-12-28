@@ -1,6 +1,7 @@
 const $ = id => document.getElementById(id)
 const hosted = document.body.dataset.hosted==='1'
 const browserMode = document.body.dataset.browser==='1'
+const scaleGuide=browserMode?'Quãng 5 trên luôn cao hơn 7 bán âm. Quãng 3 và quãng 5 dưới theo thang âm.':'Bè theo thang âm là gợi ý tự động. Quãng 3 và 5 có thể không hợp với một số hợp âm.'
 const demo = document.body.dataset.demo==='1'
 const maxBytes = (demo?16:512)*1024**2
 const maxSeconds = demo?20:300
@@ -18,7 +19,8 @@ if(demo){
 if(browserMode){
   $('drop').querySelector('.hint').textContent='Âm thanh được xử lý ngay trên thiết bị của bạn'
   $('exports').hidden=true
-  $('warningKey').nextSibling.textContent=' là nơi cao độ chưa rõ. Bè giữ lại một phần giọng gốc giữa các nốt. Vùng tím đánh dấu nốt đổi octave.'
+  $('guide').textContent=scaleGuide
+  $('warningKey').nextSibling.textContent=' là nơi cao độ chưa rõ. Bè vẫn dịch cao độ ở các đoạn này. Vùng tím đánh dấu nốt đổi octave.'
   const toggle=$('separate').closest('label')
   toggle.querySelector('small').textContent='Tắt nếu bản thu chỉ có giọng hát.'
   toggle.insertAdjacentHTML('afterend','<select id="separator" aria-label="Cách tách giọng"><option value="fast">Tách nhanh · Spleeter</option><option value="detailed">Tách chi tiết · MDX-Net</option></select>')
@@ -117,7 +119,7 @@ for(const id of ['scale','fixed']) $(id).onclick=()=>{
   mode=id
   $('scale').classList.toggle('on',mode==='scale')
   $('fixed').classList.toggle('on',mode==='fixed')
-  $('guide').textContent=mode==='scale'?'Bè theo thang âm là gợi ý tự động. Quãng 3 và 5 có thể không hợp với một số hợp âm.':'Mỗi bè dịch đúng số bán âm đã chọn. Âm vực có thể khiến nốt đổi octave.'
+  $('guide').textContent=mode==='scale'?scaleGuide:'Mỗi bè dịch đúng số bán âm đã chọn. Âm vực có thể khiến nốt đổi octave.'
   update()
 }
 function canvas(el){
@@ -529,7 +531,7 @@ function renderInBrowser(config,signal){
   const cached=config.separate&&result?.fast===config.fast&&offset>=0&&tracks.some(t=>t.name==='Nhac-nen')&&
     offset+end-start<=tracks[0].pcm.length/2?tracks[0].pcm.subarray(2*offset,2*(offset+end-start)):null
   return new Promise((resolve,reject)=>{
-    const worker=new Worker('./browser-worker.mjs?v=6',{type:'module'})
+    const worker=new Worker('./browser-worker.mjs?v=7',{type:'module'})
     const close=()=>worker.terminate()
     signal.addEventListener('abort',()=>{close();reject(signal.reason)},{once:true})
     worker.onerror=()=>{close();reject(new Error('Không thể khởi động bộ xử lý âm thanh. Hãy tải lại trang.'))}
@@ -608,7 +610,8 @@ function display(){
   $('practice').disabled=!hasHarmony
   $('nextPart').hidden=hasHarmony||!preview||result.start+result.duration>=+$('to').value-.49
   const fixed=tracks.some(t=>t.name.includes('_'))
-  const pitchLabel=fixed?'Dịch quãng cố định':result.uses_scale===false?'Bè cùng giọng, khác octave':
+  const fifth=tracks.some(t=>t.name==='5-tren')
+  const pitchLabel=fixed?'Dịch quãng cố định':result.uses_scale===false?(fifth?'Quãng 5 trên · +7 bán âm':'Bè cùng giọng, khác octave'):
     keyName(result.key)+(result.manual?' · Đã chọn':' · Độ tin cậy '+result.confidence+'%')
   $('analysis').textContent=(hasHarmony?pitchLabel:'Chưa có bè nghe được')+' · '+range(result.start,result.start+result.duration)
   $('warnings').textContent=result.warnings.join(' ')+(hasHarmony?'':' Chọn đoạn có giọng hát hoặc tắt Tách giọng nếu bạn đã có bản thu riêng.')
