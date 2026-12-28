@@ -529,7 +529,7 @@ function renderInBrowser(config,signal){
   const cached=config.separate&&result?.fast===config.fast&&offset>=0&&tracks.some(t=>t.name==='Nhac-nen')&&
     offset+end-start<=tracks[0].pcm.length/2?tracks[0].pcm.subarray(2*offset,2*(offset+end-start)):null
   return new Promise((resolve,reject)=>{
-    const worker=new Worker('./browser-worker.mjs?v=4',{type:'module'})
+    const worker=new Worker('./browser-worker.mjs?v=5',{type:'module'})
     const close=()=>worker.terminate()
     signal.addEventListener('abort',()=>{close();reject(signal.reason)},{once:true})
     worker.onerror=()=>{close();reject(new Error('Không thể khởi động bộ xử lý âm thanh. Hãy tải lại trang.'))}
