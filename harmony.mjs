@@ -198,7 +198,30 @@ function regions(mask,offset){
   return ranges
 }
 
-function targets(midi,track,key,config,backingNotes){
+// Use a stable note for interval decisions, keeping the original pitch
+// contour for synthesis. Short pitch excursions within a held vowel should
+// not trigger a different scale degree on every cycle of vibrato.
+function noteCenters(midi){
+  const centers=new Float32Array(midi.length)
+  let held=0,last=-1
+  for(let f=0;f<midi.length;f++){
+    if(!midi[f])continue
+    let sum=0,count=0
+    for(let j=Math.max(0,f-8);j<=Math.min(midi.length-1,f+8);j++){
+      if(midi[j]&&Math.abs(midi[j]-midi[f])<1.5){
+        sum+=midi[j]
+        count++
+      }
+    }
+    const average=sum/count
+    if(f-last>8||!held||Math.abs(average-held)>.68)held=Math.round(average)
+    centers[f]=held
+    last=f
+  }
+  return centers
+}
+
+function targets(midi,centers,track,key,config,backingNotes){
   const shifts=new Float32Array(midi.length),octaves=new Uint8Array(midi.length)
   for(let i=0;i<midi.length;i++){
     if(!midi[i])continue
@@ -210,31 +233,50 @@ function targets(midi,track,key,config,backingNotes){
         adjust=edit.shift
       }
     }
-    let shift=shiftFor(midi[i],track,current)
+    let shift=shiftFor(centers[i],track,current)
     if(backingNotes&&track.mode==='scale'&&track.id[0]==='3'&&current===key&&config.key<0&&!config.edits.length){
       // Only override the scale when two adjacent observations agree on
       // the other third. A single drum hit or overtone should not flip it.
-      const root=Math.round(midi[i])
+      const root=centers[i]
       const other=shift>0?7-shift:-7-shift
       const index=Math.round(i/20)
       const present=notes=>notes&&notes[(root+other+12)%12]>.18&&notes[(root+shift+12)%12]<.07
       if(present(backingNotes[index])&&(present(backingNotes[index-1])||present(backingNotes[index+1])))shift=other
     }
     shift+=adjust
-    const note=Math.round(midi[i])+shift
+    const note=centers[i]+shift
     const octave=Math.max(Math.ceil((track.low-note)/12),Math.min(0,Math.floor((track.high-note)/12)))
     shift+=octave*12
     if(note+octave*12<track.low||note+octave*12>track.high)continue
     shifts[i]=2**(shift/12)
     octaves[i]=octave!==0
   }
-  // Keep the interval steady when vibrato crosses a scale boundary briefly.
-  if(track.mode==='scale'&&track.id[0]==='3'&&!config.edits.length){
+  // Choose one interval for a sustained note even if the accompaniment
+  // briefly changes. Leave manually edited regions under the user's control.
+  if(track.mode==='scale'&&track.id[0]==='3'&&!config.edits.length&&backingNotes){
+    for(let first=0;first<shifts.length;){
+      if(!shifts[first]||octaves[first]){
+        first++
+        continue
+      }
+      let end=first,agreement=0,alternative=0
+      const initial=shifts[first]
+      while(end<shifts.length&&centers[end]===centers[first]&&shifts[end]&&!octaves[end]){
+        if(shifts[end]===initial)agreement++
+        else alternative=shifts[end]
+        end++
+      }
+      if(alternative)shifts.fill(agreement*2>=end-first?initial:alternative,first,end)
+      first=end
+    }
+  }
+  // Ease the transition between successive notes.
+  if(track.mode==='scale'&&(track.id[0]==='3'||track.id==='5-duoi')&&!config.edits.length){
     const raw=shifts.slice()
     for(let f=0;f<raw.length;f++){
       if(!raw[f]||octaves[f])continue
       let total=0,count=0
-      for(let j=Math.max(0,f-4);j<=Math.min(raw.length-1,f+4);j++){
+      for(let j=Math.max(0,f-6);j<=Math.min(raw.length-1,f+6);j++){
         if(raw[j]&&!octaves[j]){
           total+=raw[j]
           count++
@@ -549,6 +591,7 @@ export function makeMix(channels,voice,config,progress){
   const mono=new Float32Array(length)
   for(let i=0;i<length;i++)mono[i]=(voice[0][i]+voice[1][i])/2
   const {midi,rms}=pitch(mono,progress)
+  const centers=noteCenters(midi)
   const tracks=[]
   const warnings=[]
   function add(name,samples,octave=[]){
@@ -569,12 +612,12 @@ export function makeMix(channels,voice,config,progress){
   }
   const uses_scale=config.tracks.some(t=>t.mode==='scale'&&t.id[0]!=='8'&&t.id!=='5-tren')
   const backingNotes=backing&&uses_scale&&config.key<0?accompaniment(backing):null
-  const detected=estimate(midi,backingNotes)
+  const detected=estimate(centers,backingNotes)
   const key=config.key<0?detected.key:config.key
   const clarity=backing&&config.fast?harmonyGain(mono,backing,midi):null
   for(const track of config.tracks){
     progress('Tạo bè · '+track.id)
-    const {shifts,octave}=targets(midi,track,key,config,backingNotes)
+    const {shifts,octave}=targets(midi,centers,track,key,config,backingNotes)
     if(midi.some((note,i)=>note&&!shifts[i]))warnings.push('Một số nốt của '+track.id+' nằm ngoài âm vực đã chọn và được tắt.')
     const name=track.mode==='fixed'?track.id+'_'+(track.shift>0?'+':'')+track.shift+'st':track.id
     const harmony=synthesize(mono,midi,shifts,backing,track)
