@@ -539,7 +539,7 @@ function renderInBrowser(config,signal){
   const cached=config.separate&&stem?.fast===config.fast&&offset>=0&&offset+channels[0].length<=stem.pcm.length/2?
     stem.pcm.subarray(2*offset,2*(offset+channels[0].length)):null
   return new Promise((resolve,reject)=>{
-    const worker=new Worker('./browser-worker.mjs?v=9',{type:'module'})
+    const worker=new Worker('./browser-worker.mjs?v=10',{type:'module'})
     const close=()=>worker.terminate()
     signal.addEventListener('abort',()=>{close();reject(signal.reason)},{once:true})
     worker.onerror=()=>{close();reject(new Error('Không thể khởi động bộ xử lý âm thanh. Hãy tải lại trang.'))}
